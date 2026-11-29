@@ -153,7 +153,7 @@ fun PresetsScreen(
   val runningSignatures by runningSignaturesFlow.collectAsStateWithLifecycle(initialValue = emptySet())
   val runningIntervalId by runningIntervalIdFlow.collectAsStateWithLifecycle(initialValue = null)
 
-  var selectedCategory by remember { mutableStateOf("All") }
+  val selectedCategory by viewModel.selectedPresetsCategory.collectAsStateWithLifecycle()
   val categories = remember { listOf("All", "Study", "Break", "Intervals", "Custom") }
 
   val itemsToShow = remember(customPresets, customIntervalPresets, selectedCategory) {
@@ -284,7 +284,7 @@ fun PresetsScreen(
           val chipInteraction = remember(category) { MutableInteractionSource() }
           FilterChip(
             selected = isSelected,
-            onClick = { selectedCategory = category },
+            onClick = { viewModel.setPresetsCategory(category) },
             interactionSource = chipInteraction,
             label = { Text(category, fontSize = 12.sp) },
             shape = RoundedCornerShape(16.dp),

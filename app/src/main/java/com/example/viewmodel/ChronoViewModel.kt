@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppSessionState
 import com.example.data.PresetDefaults
 import com.example.data.PresetRepository
 import com.example.model.IntervalConfig
@@ -151,6 +152,9 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
   private val _currentTab = MutableStateFlow(AppTab.TIMER)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
+  private val _selectedPresetsCategory = MutableStateFlow("All")
+  val selectedPresetsCategory: StateFlow<String> = _selectedPresetsCategory.asStateFlow()
+
   // Stopwatch state
   private val _stopwatchState = MutableStateFlow(StopwatchUiState())
   val stopwatchState: StateFlow<StopwatchUiState> = _stopwatchState.asStateFlow()
@@ -224,13 +228,27 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
   )
   val settings: StateFlow<SettingsState> = _settings.asStateFlow()
 
-  val rootShellState: StateFlow<RootShellUiState> = combine(
-    _currentTab,
-    _stopwatchState,
-    _timerState,
-    _intervalState,
-    _settings
-  ) { tab, stopwatch, timer, interval, currentSettings ->
+  init {
+    restoreSessionState()
+    viewModelScope.launch(Dispatchers.IO) {
+      val loadedPresets = repository.loadCustomPresets()
+      if (!customPresetsModified) {
+        _customPresets.value = loadedPresets
+      }
+      val loadedIntervals = repository.loadCustomIntervalPresets()
+      if (!customIntervalPresetsModified) {
+        _customIntervalPresets.value = loadedIntervals
+      }
+    }
+  }
+
+  private fun buildRootShellUiState(
+    tab: AppTab,
+    stopwatch: StopwatchUiState,
+    timer: TimerUiState,
+    interval: IntervalUiState,
+    currentSettings: SettingsState
+  ): RootShellUiState {
     val activeTimer = timer.timers.find { it.id == timer.selectedTimerId }
       ?: timer.timers.firstOrNull()
     val anyTimerRunning = timer.timers.any { it.isRunning }
@@ -238,7 +256,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     val isTimerFullScreen = (tab == AppTab.TIMER && activeTimer?.hasStarted == true) ||
       (tab == AppTab.INTERVAL && interval.hasStarted)
 
-    RootShellUiState(
+    return RootShellUiState(
       currentTab = tab,
       isAnyActive = isAnyActive,
       anyTimerRunning = anyTimerRunning,
@@ -252,34 +270,40 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       intervalStepColorHex = interval.currentStep?.colorHex
     )
   }
+
+  val rootShellState: StateFlow<RootShellUiState> = combine(
+    _currentTab,
+    _stopwatchState,
+    _timerState,
+    _intervalState,
+    _settings
+  ) { tab, stopwatch, timer, interval, currentSettings ->
+    buildRootShellUiState(tab, stopwatch, timer, interval, currentSettings)
+  }
     .distinctUntilChanged()
     .stateIn(
       scope = viewModelScope,
       started = SharingStarted.Eagerly,
-      initialValue = RootShellUiState(
-        keepScreenOn = _settings.value.keepScreenOn,
-        themeMode = _settings.value.themeMode,
-        dynamicColorEnabled = _settings.value.dynamicColorEnabled
+      initialValue = buildRootShellUiState(
+        tab = _currentTab.value,
+        stopwatch = _stopwatchState.value,
+        timer = _timerState.value,
+        interval = _intervalState.value,
+        currentSettings = _settings.value
       )
     )
-
-  init {
-    viewModelScope.launch(Dispatchers.IO) {
-      val loadedPresets = repository.loadCustomPresets()
-      if (!customPresetsModified) {
-        _customPresets.value = loadedPresets
-      }
-      val loadedIntervals = repository.loadCustomIntervalPresets()
-      if (!customIntervalPresetsModified) {
-        _customIntervalPresets.value = loadedIntervals
-      }
-    }
-  }
 
   fun setTab(tab: AppTab) {
     if (_currentTab.value == tab) return
     _currentTab.value = tab
     soundHapticHelper.vibrateClick(_settings.value.vibrationEnabled)
+    persistSessionState()
+  }
+
+  fun setPresetsCategory(category: String) {
+    if (_selectedPresetsCategory.value == category) return
+    _selectedPresetsCategory.value = category
+    persistSessionState()
   }
 
   // -------------------------------------------------------------
@@ -292,7 +316,11 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
 
     stopwatchStartTime = SystemClock.elapsedRealtime()
     _stopwatchState.update { it.copy(isRunning = true) }
+    startStopwatchTicker()
+    persistSessionState()
+  }
 
+  private fun startStopwatchTicker() {
     stopwatchJob?.cancel()
     stopwatchJob = viewModelScope.launch {
       while (isActive && _stopwatchState.value.isRunning) {
@@ -314,6 +342,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     stopwatchJob?.cancel()
     stopwatchJob = null
     _stopwatchState.update { it.copy(isRunning = false, elapsedMillis = stopwatchAccumulatedTime) }
+    persistSessionState()
   }
 
   fun resetStopwatch() {
@@ -325,6 +354,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     stopwatchStartTime = 0L
     stopwatchAccumulatedTime = 0L
     _stopwatchState.value = StopwatchUiState()
+    persistSessionState()
   }
 
   fun recordLap() {
@@ -378,6 +408,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     _stopwatchState.update {
       it.copy(laps = updatedLaps, stats = stats)
     }
+    persistSessionState()
   }
 
   // -------------------------------------------------------------
@@ -430,6 +461,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         _timerState.update { it.copy(timers = updated, ringingTimerId = ringingId) }
         if (alarmTriggered) {
           syncWhiteNoise()
+          persistSessionState()
         }
         if (!anyStillRunning) {
           break
@@ -441,6 +473,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectTimer(timerId: String) {
     _timerState.update { it.copy(selectedTimerId = timerId) }
+    persistSessionState()
   }
 
   fun startTimer(timerId: String) {
@@ -460,6 +493,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     }
     ensureTimerTickerRunning()
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun pauseTimer(timerId: String) {
@@ -473,6 +507,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       state.copy(timers = updated)
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun resetTimer(timerId: String) {
@@ -505,6 +540,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       soundHapticHelper.stopAlarmAlert()
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun addTimeToTimer(timerId: String, additionalSeconds: Long) {
@@ -524,6 +560,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       }
       state.copy(timers = updated)
     }
+    persistSessionState()
   }
 
   fun createTimer(title: String, durationSeconds: Long, colorHex: Long = 0xFF00E5FF) {
@@ -541,6 +578,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       it.copy(timers = it.timers + newTimer, selectedTimerId = newId)
     }
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+    persistSessionState()
   }
 
   fun updateCurrentTimerDuration(timerId: String, durationSeconds: Long) {
@@ -562,6 +600,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       state.copy(timers = updated)
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun deleteTimer(timerId: String) {
@@ -584,11 +623,13 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       state.copy(timers = safeList, selectedTimerId = nextSelected)
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun dismissAlarm() {
     soundHapticHelper.stopAlarmAlert()
     _timerState.update { it.copy(ringingTimerId = null) }
+    persistSessionState()
   }
 
   fun applyPresetToTimer(preset: TimerPreset, startImmediately: Boolean = true) {
@@ -612,6 +653,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       ensureTimerTickerRunning()
       syncWhiteNoise()
     }
+    persistSessionState()
   }
 
   // -------------------------------------------------------------
@@ -634,6 +676,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
   fun dismissIntervalAlarm() {
     soundHapticHelper.stopAlarmAlert()
     _intervalState.update { it.copy(isCompletionRinging = false) }
+    persistSessionState()
   }
 
   fun selectIntervalConfig(config: IntervalConfig) {
@@ -654,6 +697,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       isCompletionRinging = false
     )
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun applyIntervalPreset(config: IntervalConfig, startImmediately: Boolean = true) {
@@ -661,6 +705,8 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     _currentTab.value = AppTab.INTERVAL
     if (startImmediately) {
       startInterval()
+    } else {
+      persistSessionState()
     }
   }
 
@@ -753,7 +799,11 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     syncWhiteNoise()
+    startIntervalTicker()
+    persistSessionState()
+  }
 
+  private fun startIntervalTicker() {
     intervalJob?.cancel()
     intervalJob = viewModelScope.launch {
       var lastTick = SystemClock.elapsedRealtime()
@@ -821,48 +871,66 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  private fun advanceIntervalPhase(triggerAlarmOnFinish: Boolean = true) {
-    val s = _intervalState.value
+  private fun nextIntervalStateOnPhaseEnd(
+    s: IntervalUiState,
+    triggerAlarmOnFinish: Boolean
+  ): IntervalUiState? {
     if (s.config.isMultiStep) {
       val steps = s.config.steps
-      if (steps.isEmpty()) return
+      if (steps.isEmpty()) return null
       val totalCycles = s.config.repeatCount.coerceAtLeast(1)
-      if (s.currentStepIndex + 1 < steps.size) {
+      return if (s.currentStepIndex + 1 < steps.size) {
         val nextIdx = s.currentStepIndex + 1
         val nextStep = steps[nextIdx]
         val nextMillis = nextStep.durationSeconds * 1000L
-        _intervalState.update {
-          it.copy(
-            phase = if (it.isRunning || it.hasStarted) IntervalPhase.WORK else it.phase,
-            currentStepIndex = nextIdx,
-            phaseRemainingSeconds = nextStep.durationSeconds,
-            phaseRemainingMillis = nextMillis,
-            phaseTotalMillis = nextMillis,
-            progressInPhase = 1f
-          )
-        }
+        s.copy(
+          phase = if (s.isRunning || s.hasStarted) IntervalPhase.WORK else s.phase,
+          currentStepIndex = nextIdx,
+          phaseRemainingSeconds = nextStep.durationSeconds,
+          phaseRemainingMillis = nextMillis,
+          phaseTotalMillis = nextMillis,
+          progressInPhase = 1f
+        )
       } else if (s.currentSet < totalCycles) {
         val nextStep = steps.first()
         val nextMillis = nextStep.durationSeconds * 1000L
-        _intervalState.update {
-          it.copy(
-            phase = if (it.isRunning || it.hasStarted) IntervalPhase.WORK else it.phase,
-            currentStepIndex = 0,
-            currentSet = it.currentSet + 1,
-            phaseRemainingSeconds = nextStep.durationSeconds,
-            phaseRemainingMillis = nextMillis,
-            phaseTotalMillis = nextMillis,
-            progressInPhase = 1f
-          )
-        }
+        s.copy(
+          phase = if (s.isRunning || s.hasStarted) IntervalPhase.WORK else s.phase,
+          currentStepIndex = 0,
+          currentSet = s.currentSet + 1,
+          phaseRemainingSeconds = nextStep.durationSeconds,
+          phaseRemainingMillis = nextMillis,
+          phaseTotalMillis = nextMillis,
+          progressInPhase = 1f
+        )
       } else {
-        if (triggerAlarmOnFinish) {
-          soundHapticHelper.startAlarmAlert(_settings.value.soundEnabled, _settings.value.vibrationEnabled)
-        }
-        intervalJob?.cancel()
-        intervalJob = null
-        _intervalState.update {
-          it.copy(
+        s.copy(
+          phase = IntervalPhase.FINISHED,
+          phaseRemainingSeconds = 0,
+          phaseRemainingMillis = 0L,
+          phaseTotalMillis = 0L,
+          isRunning = false,
+          hasStarted = false,
+          progressInPhase = 0f,
+          isCompletionRinging = triggerAlarmOnFinish
+        )
+      }
+    }
+
+    return when (s.phase) {
+      IntervalPhase.PREPARE -> {
+        val nextMillis = s.config.workSec * 1000L
+        s.copy(
+          phase = IntervalPhase.WORK,
+          phaseRemainingSeconds = s.config.workSec,
+          phaseRemainingMillis = nextMillis,
+          phaseTotalMillis = nextMillis,
+          progressInPhase = 1f
+        )
+      }
+      IntervalPhase.WORK -> {
+        if (s.currentSet >= s.config.sets) {
+          s.copy(
             phase = IntervalPhase.FINISHED,
             phaseRemainingSeconds = 0,
             phaseRemainingMillis = 0L,
@@ -872,85 +940,55 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
             progressInPhase = 0f,
             isCompletionRinging = triggerAlarmOnFinish
           )
-        }
-      }
-      syncWhiteNoise()
-      return
-    }
-
-    when (s.phase) {
-      IntervalPhase.PREPARE -> {
-        val nextMillis = s.config.workSec * 1000L
-        _intervalState.update {
-          it.copy(
-            phase = IntervalPhase.WORK,
-            phaseRemainingSeconds = it.config.workSec,
+        } else if (s.config.restSec > 0) {
+          val nextMillis = s.config.restSec * 1000L
+          s.copy(
+            phase = IntervalPhase.REST,
+            phaseRemainingSeconds = s.config.restSec,
             phaseRemainingMillis = nextMillis,
             phaseTotalMillis = nextMillis,
             progressInPhase = 1f
           )
-        }
-      }
-      IntervalPhase.WORK -> {
-        if (s.currentSet >= s.config.sets) {
-          if (triggerAlarmOnFinish) {
-            soundHapticHelper.startAlarmAlert(_settings.value.soundEnabled, _settings.value.vibrationEnabled)
-          }
-          intervalJob?.cancel()
-          intervalJob = null
-          _intervalState.update {
-            it.copy(
-              phase = IntervalPhase.FINISHED,
-              phaseRemainingSeconds = 0,
-              phaseRemainingMillis = 0L,
-              phaseTotalMillis = 0L,
-              isRunning = false,
-              hasStarted = false,
-              progressInPhase = 0f,
-              isCompletionRinging = triggerAlarmOnFinish
-            )
-          }
-        } else if (s.config.restSec > 0) {
-          val nextMillis = s.config.restSec * 1000L
-          _intervalState.update {
-            it.copy(
-              phase = IntervalPhase.REST,
-              phaseRemainingSeconds = it.config.restSec,
-              phaseRemainingMillis = nextMillis,
-              phaseTotalMillis = nextMillis,
-              progressInPhase = 1f
-            )
-          }
         } else {
           val nextMillis = s.config.workSec * 1000L
-          _intervalState.update {
-            it.copy(
-              phase = IntervalPhase.WORK,
-              phaseRemainingSeconds = it.config.workSec,
-              phaseRemainingMillis = nextMillis,
-              phaseTotalMillis = nextMillis,
-              currentSet = it.currentSet + 1,
-              progressInPhase = 1f
-            )
-          }
+          s.copy(
+            phase = IntervalPhase.WORK,
+            phaseRemainingSeconds = s.config.workSec,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
+            currentSet = s.currentSet + 1,
+            progressInPhase = 1f
+          )
         }
       }
       IntervalPhase.REST -> {
         val nextMillis = s.config.workSec * 1000L
-        _intervalState.update {
-          it.copy(
-            phase = IntervalPhase.WORK,
-            phaseRemainingSeconds = it.config.workSec,
-            phaseRemainingMillis = nextMillis,
-            phaseTotalMillis = nextMillis,
-            currentSet = it.currentSet + 1,
-            progressInPhase = 1f
-          )
-        }
+        s.copy(
+          phase = IntervalPhase.WORK,
+          phaseRemainingSeconds = s.config.workSec,
+          phaseRemainingMillis = nextMillis,
+          phaseTotalMillis = nextMillis,
+          currentSet = s.currentSet + 1,
+          progressInPhase = 1f
+        )
       }
-      else -> {}
+      else -> null
     }
+  }
+
+  private fun advanceIntervalPhase(triggerAlarmOnFinish: Boolean = true) {
+    val s = _intervalState.value
+    val next = nextIntervalStateOnPhaseEnd(s, triggerAlarmOnFinish) ?: return
+    if (next.phase == IntervalPhase.FINISHED) {
+      if (triggerAlarmOnFinish) {
+        soundHapticHelper.startAlarmAlert(_settings.value.soundEnabled, _settings.value.vibrationEnabled)
+      }
+      intervalJob?.cancel()
+      intervalJob = null
+    }
+    _intervalState.value = next
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun skipToNextIntervalStep() {
@@ -981,6 +1019,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
           )
         }
         syncWhiteNoise()
+        persistSessionState()
       } else {
         advanceIntervalPhase(triggerAlarmOnFinish = s.isRunning)
       }
@@ -1031,6 +1070,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
           advanceIntervalPhase(triggerAlarmOnFinish = false)
         }
         syncWhiteNoise()
+        persistSessionState()
       }
       IntervalPhase.FINISHED -> {
         val initialSec = initialIntervalSeconds(s.config)
@@ -1048,6 +1088,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
           )
         }
         syncWhiteNoise()
+        persistSessionState()
       }
       else -> {
         advanceIntervalPhase(triggerAlarmOnFinish = s.isRunning)
@@ -1078,6 +1119,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun jumpToStandardIntervalPhase(phase: IntervalPhase, setNumber: Int) {
@@ -1113,6 +1155,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun addTimeToInterval(additionalSeconds: Long) {
@@ -1138,6 +1181,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         progressInPhase = newProgress
       )
     }
+    persistSessionState()
   }
 
   fun pauseInterval(playClick: Boolean = true) {
@@ -1149,6 +1193,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       soundHapticHelper.playClickSound(_settings.value.soundEnabled)
       soundHapticHelper.vibrateClick(_settings.value.vibrationEnabled)
     }
+    persistSessionState()
   }
 
   fun resetInterval(playClick: Boolean = true) {
@@ -1177,6 +1222,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       soundHapticHelper.playClickSound(_settings.value.soundEnabled)
       soundHapticHelper.vibrateClick(_settings.value.vibrationEnabled)
     }
+    persistSessionState()
   }
 
   fun updateActiveIntervalStepSound(
@@ -1217,6 +1263,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       }
     }
     syncWhiteNoise()
+    persistSessionState()
   }
 
   fun takeAudioPermissionAndResolveName(
@@ -1357,7 +1404,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
-  fun syncWhiteNoise() {
+  fun syncWhiteNoise(stopCustomAudioOnIdle: Boolean = false) {
     val anyTimerRunning = _timerState.value.timers.any { it.isRunning }
     val interval = _intervalState.value
     val activePreview = if (isPreviewActive) (previewProfile ?: _settings.value.whiteNoiseProfile) else null
@@ -1450,7 +1497,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
     } else if (shouldPlay) {
-      if (customAudioPlayer.isPlaying) {
+      if (customAudioPlayer.isPlaying || customAudioPlayer.isPaused) {
         customAudioPlayer.stop()
       }
       if (!noiseGenerator.isPlaying) {
@@ -1469,7 +1516,12 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       if (noiseGenerator.isPlaying) {
         noiseGenerator.stop()
       }
-      if (customAudioPlayer.isPlaying) {
+      val keepPaused = !stopCustomAudioOnIdle && shouldRetainPausedCustomAudio()
+      if (keepPaused) {
+        if (customAudioPlayer.isPlaying) {
+          customAudioPlayer.pause()
+        }
+      } else if (customAudioPlayer.isPlaying || customAudioPlayer.isPaused) {
         customAudioPlayer.stop()
       }
       val currentSettings = _settings.value
@@ -1477,6 +1529,41 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         _settings.update { it.copy(isWhiteNoisePlaying = false, previewingProfile = null) }
       }
     }
+  }
+
+  private fun shouldRetainPausedCustomAudio(): Boolean {
+    val activeUri = customAudioPlayer.currentUriString ?: return false
+    val currentSettings = _settings.value
+
+    val hasRetainableTimer = _timerState.value.timers.any { timer ->
+      timer.hasStarted && !timer.isFinished
+    }
+    if (hasRetainableTimer &&
+      currentSettings.whiteNoiseEnabled &&
+      currentSettings.whiteNoiseProfile == NoiseProfile.CUSTOM_AUDIO &&
+      currentSettings.customAudioUri == activeUri
+    ) {
+      return true
+    }
+
+    val interval = _intervalState.value
+    val hasRetainableInterval = interval.hasStarted && interval.phase != IntervalPhase.FINISHED
+    if (hasRetainableInterval) {
+      if (interval.config.isMultiStep) {
+        val usesMatchingCustomAudio = interval.config.steps.any { step ->
+          step.backgroundSound == NoiseProfile.CUSTOM_AUDIO &&
+            (step.customAudioUri ?: currentSettings.customAudioUri) == activeUri
+        }
+        if (usesMatchingCustomAudio) return true
+      } else if (currentSettings.whiteNoiseEnabled &&
+        currentSettings.whiteNoiseProfile == NoiseProfile.CUSTOM_AUDIO &&
+        currentSettings.customAudioUri == activeUri
+      ) {
+        return true
+      }
+    }
+
+    return false
   }
 
   fun toggleWhiteNoise() {
@@ -1614,7 +1701,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       previewProfile = profile
       previewCustomAudioUri = null
     }
-    syncWhiteNoise()
+    syncWhiteNoise(stopCustomAudioOnIdle = !isPreviewActive)
   }
 
   fun toggleNoiseProfilePreview(profile: NoiseProfile, customUriOverride: String? = null) {
@@ -1631,7 +1718,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       previewProfile = profile
       previewCustomAudioUri = customUriOverride
     }
-    syncWhiteNoise()
+    syncWhiteNoise(stopCustomAudioOnIdle = !isPreviewActive)
   }
 
   fun stopWhiteNoisePreview() {
@@ -1639,11 +1726,228 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       isPreviewActive = false
       previewProfile = null
       previewCustomAudioUri = null
+      syncWhiteNoise(stopCustomAudioOnIdle = true)
+    }
+  }
+
+  private fun restoreSessionState() {
+    val saved = repository.loadSessionState() ?: return
+    val nowEpoch = System.currentTimeMillis()
+    val elapsedSinceSave = if (saved.savedAtEpochMillis > 0L) {
+      (nowEpoch - saved.savedAtEpochMillis).coerceAtLeast(0L)
+    } else {
+      0L
+    }
+
+    _currentTab.value = try {
+      AppTab.valueOf(saved.currentTab)
+    } catch (_: Exception) {
+      AppTab.TIMER
+    }
+    _selectedPresetsCategory.value = saved.selectedPresetsCategory.ifBlank { "All" }
+
+    // 1. Restore Stopwatch
+    if (saved.stopwatchIsRunning) {
+      val totalElapsed = saved.stopwatchElapsedMillis + elapsedSinceSave
+      stopwatchAccumulatedTime = totalElapsed
+      stopwatchStartTime = SystemClock.elapsedRealtime()
+      _stopwatchState.value = StopwatchUiState(
+        elapsedMillis = totalElapsed,
+        isRunning = true,
+        laps = saved.stopwatchLaps,
+        stats = saved.stopwatchStats
+      )
+      startStopwatchTicker()
+    } else {
+      stopwatchAccumulatedTime = saved.stopwatchElapsedMillis
+      stopwatchStartTime = 0L
+      _stopwatchState.value = StopwatchUiState(
+        elapsedMillis = saved.stopwatchElapsedMillis,
+        isRunning = false,
+        laps = saved.stopwatchLaps,
+        stats = saved.stopwatchStats
+      )
+    }
+
+    // 2. Restore Timers
+    if (saved.timers.isNotEmpty()) {
+      var newlyFinishedTimerId: String? = null
+      var minOverdueMillis = Long.MAX_VALUE
+      val restoredTimers = saved.timers.map { timer ->
+        if (timer.isRunning) {
+          val newRemaining = (timer.remainingMillis - elapsedSinceSave).coerceAtLeast(0L)
+          if (newRemaining == 0L && !timer.isFinished) {
+            val overdue = (elapsedSinceSave - timer.remainingMillis).coerceAtLeast(0L)
+            if (newlyFinishedTimerId == null) newlyFinishedTimerId = timer.id
+            if (overdue < minOverdueMillis) minOverdueMillis = overdue
+            timer.copy(
+              remainingMillis = 0L,
+              isRunning = false,
+              isFinished = true,
+              hasStarted = false
+            )
+          } else {
+            timer.copy(remainingMillis = newRemaining, hasStarted = true)
+          }
+        } else {
+          timer
+        }
+      }
+      val resolvedSelectedId = if (restoredTimers.any { it.id == saved.selectedTimerId }) {
+        saved.selectedTimerId
+      } else {
+        restoredTimers.first().id
+      }
+      val resolvedRingingId = saved.ringingTimerId?.takeIf { id -> restoredTimers.any { it.id == id } }
+        ?: newlyFinishedTimerId
+      _timerState.value = TimerUiState(
+        timers = restoredTimers,
+        selectedTimerId = resolvedSelectedId,
+        ringingTimerId = resolvedRingingId
+      )
+      if (newlyFinishedTimerId != null && minOverdueMillis <= 30_000L) {
+        soundHapticHelper.startAlarmAlert(_settings.value.soundEnabled, _settings.value.vibrationEnabled)
+      }
+      if (restoredTimers.any { it.isRunning }) {
+        ensureTimerTickerRunning()
+      }
+    }
+
+    // 3. Restore Interval
+    saved.intervalConfig?.let { restoredConfig ->
+      val parsedPhase = try {
+        IntervalPhase.valueOf(saved.intervalPhase)
+      } catch (_: Exception) {
+        IntervalPhase.READY
+      }
+      val maxSet = if (restoredConfig.isMultiStep) {
+        restoredConfig.repeatCount.coerceAtLeast(1)
+      } else {
+        restoredConfig.sets.coerceAtLeast(1)
+      }
+      val safeSet = saved.intervalCurrentSet.coerceIn(1, maxSet)
+      val safeStepIndex = if (restoredConfig.isMultiStep && restoredConfig.steps.isNotEmpty()) {
+        saved.intervalCurrentStepIndex.coerceIn(0, restoredConfig.steps.lastIndex)
+      } else {
+        0
+      }
+
+      val baseInterval = IntervalUiState(
+        config = restoredConfig,
+        phase = parsedPhase,
+        phaseRemainingSeconds = saved.intervalPhaseRemainingSeconds,
+        phaseRemainingMillis = saved.intervalPhaseRemainingMillis,
+        phaseTotalMillis = saved.intervalPhaseTotalMillis,
+        currentSet = safeSet,
+        currentStepIndex = safeStepIndex,
+        isRunning = saved.intervalIsRunning,
+        hasStarted = saved.intervalHasStarted,
+        progressInPhase = saved.intervalProgressInPhase,
+        isCompletionRinging = saved.intervalIsCompletionRinging
+      )
+
+      if (baseInterval.isRunning &&
+        baseInterval.phase != IntervalPhase.READY &&
+        baseInterval.phase != IntervalPhase.FINISHED
+      ) {
+        val (advanced, finishedJustNow, overdueMillis) = fastForwardIntervalState(baseInterval, elapsedSinceSave)
+        _intervalState.value = advanced
+        if (finishedJustNow && overdueMillis <= 30_000L) {
+          soundHapticHelper.startAlarmAlert(_settings.value.soundEnabled, _settings.value.vibrationEnabled)
+        }
+        if (advanced.isRunning) {
+          startIntervalTicker()
+        }
+      } else {
+        _intervalState.value = baseInterval.copy(isRunning = false)
+      }
+    }
+
+    if (_timerState.value.timers.any { it.isRunning } || _intervalState.value.isRunning) {
       syncWhiteNoise()
     }
   }
 
+  private fun fastForwardIntervalState(
+    initial: IntervalUiState,
+    elapsedMillis: Long
+  ): Triple<IntervalUiState, Boolean, Long> {
+    var current = initial
+    var remainingDelta = elapsedMillis.coerceAtLeast(0L)
+    var finishedNow = false
+
+    while (remainingDelta > 0L && current.isRunning) {
+      val phaseRem = current.phaseRemainingMillis.coerceAtLeast(0L)
+      if (remainingDelta < phaseRem) {
+        val newRem = phaseRem - remainingDelta
+        val newSec = ((newRem + 999L) / 1000L).toInt().coerceAtLeast(1)
+        val totalMillis = current.phaseTotalMillis
+          .coerceAtLeast(totalSecondsForState(current) * 1000L)
+          .coerceAtLeast(1L)
+        val progress = (newRem.toFloat() / totalMillis.toFloat()).coerceIn(0f, 1f)
+        current = current.copy(
+          phaseRemainingMillis = newRem,
+          phaseRemainingSeconds = newSec,
+          progressInPhase = progress
+        )
+        remainingDelta = 0L
+      } else {
+        remainingDelta -= phaseRem
+        val next = nextIntervalStateOnPhaseEnd(current, triggerAlarmOnFinish = true)
+        if (next == null) {
+          current = current.copy(isRunning = false)
+          break
+        }
+        current = next
+        if (current.phase == IntervalPhase.FINISHED) {
+          finishedNow = true
+          break
+        }
+      }
+    }
+    return Triple(current, finishedNow, remainingDelta)
+  }
+
+  fun persistSessionState(commitSync: Boolean = false) {
+    val sw = _stopwatchState.value
+    val liveStopwatchElapsed = if (sw.isRunning && stopwatchStartTime > 0L) {
+      stopwatchAccumulatedTime + (SystemClock.elapsedRealtime() - stopwatchStartTime).coerceAtLeast(0L)
+    } else {
+      sw.elapsedMillis
+    }
+    val timersSnap = _timerState.value
+    val intervalSnap = _intervalState.value
+
+    repository.saveSessionState(
+      AppSessionState(
+        currentTab = _currentTab.value.name,
+        selectedPresetsCategory = _selectedPresetsCategory.value,
+        savedAtEpochMillis = System.currentTimeMillis(),
+        stopwatchElapsedMillis = liveStopwatchElapsed,
+        stopwatchIsRunning = sw.isRunning,
+        stopwatchLaps = sw.laps,
+        stopwatchStats = sw.stats,
+        timers = timersSnap.timers,
+        selectedTimerId = timersSnap.selectedTimerId,
+        ringingTimerId = timersSnap.ringingTimerId,
+        intervalConfig = intervalSnap.config,
+        intervalPhase = intervalSnap.phase.name,
+        intervalPhaseRemainingSeconds = intervalSnap.phaseRemainingSeconds,
+        intervalPhaseRemainingMillis = intervalSnap.phaseRemainingMillis,
+        intervalPhaseTotalMillis = intervalSnap.phaseTotalMillis,
+        intervalCurrentSet = intervalSnap.currentSet,
+        intervalCurrentStepIndex = intervalSnap.currentStepIndex,
+        intervalIsRunning = intervalSnap.isRunning,
+        intervalHasStarted = intervalSnap.hasStarted,
+        intervalProgressInPhase = intervalSnap.progressInPhase,
+        intervalIsCompletionRinging = intervalSnap.isCompletionRinging
+      ),
+      commitSync = commitSync
+    )
+  }
+
   override fun onCleared() {
+    persistSessionState(commitSync = true)
     super.onCleared()
     stopwatchJob?.cancel()
     timerTickerJob?.cancel()

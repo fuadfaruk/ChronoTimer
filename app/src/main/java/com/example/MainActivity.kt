@@ -100,9 +100,15 @@ class MainActivity : ComponentActivity() {
 
   private val viewModel: ChronoViewModel by viewModels()
 
+  override fun onPause() {
+    super.onPause()
+    viewModel.persistSessionState(commitSync = true)
+  }
+
   override fun onStop() {
     super.onStop()
     viewModel.stopWhiteNoisePreview()
+    viewModel.persistSessionState(commitSync = true)
   }
 
   @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -210,7 +216,7 @@ class MainActivity : ComponentActivity() {
           label = "logo_tilt"
         )
 
-        val visitedTabs = remember { mutableStateMapOf(AppTab.TIMER to true) }
+        val visitedTabs = remember { mutableStateMapOf(currentTab to true) }
         LaunchedEffect(currentTab) {
           visitedTabs[currentTab] = true
         }

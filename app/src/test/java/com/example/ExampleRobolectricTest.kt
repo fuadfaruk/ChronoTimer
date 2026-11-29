@@ -480,4 +480,278 @@ class ExampleRobolectricTest {
     assertEquals(45, vm.intervalState.value.phaseRemainingSeconds)
     assertTrue(vm.intervalState.value.hasStarted)
   }
+
+  @Test
+  fun `test custom audio pauses and resumes from same position on timer and interval`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val uri = android.net.Uri.parse("content://media/external/audio/media/focus_track.mp3")
+    org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+      org.robolectric.shadows.util.DataSource.toDataSource(app, uri),
+      org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(120_000, 0)
+    )
+
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+    vm.setCustomAudioUri(uri, selectAsDefaultProfile = true)
+
+    // 1. Timer: start -> pause -> resume -> reset
+    val timerId = vm.timerState.value.selectedTimerId
+    vm.startTimer(timerId)
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+    assertTrue(vm.settings.value.isWhiteNoisePlaying)
+
+    // Wait briefly for async prepare/start on IO thread
+    Thread.sleep(200)
+
+    vm.pauseTimer(timerId)
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertTrue(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+    assertFalse(vm.settings.value.isWhiteNoisePlaying)
+
+    vm.startTimer(timerId)
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+    assertTrue(vm.settings.value.isWhiteNoisePlaying)
+
+    vm.resetTimer(timerId)
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(null, vm.customAudioPlayer.currentUriString)
+    assertFalse(vm.settings.value.isWhiteNoisePlaying)
+
+    // 2. Standard Interval: start -> pause -> resume -> reset
+    val pomodoro = com.example.data.PresetDefaults.defaultIntervalConfigs.first()
+    vm.selectIntervalConfig(pomodoro)
+    vm.startInterval()
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+
+    Thread.sleep(200)
+
+    vm.pauseInterval()
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertTrue(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+    assertFalse(vm.settings.value.isWhiteNoisePlaying)
+
+    vm.startInterval()
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(uri.toString(), vm.customAudioPlayer.currentUriString)
+    assertTrue(vm.settings.value.isWhiteNoisePlaying)
+
+    vm.resetInterval()
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(null, vm.customAudioPlayer.currentUriString)
+  }
+
+  @Test
+  fun `test custom audio pauses and resumes on multi-step interval`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val stepUri = android.net.Uri.parse("content://media/external/audio/media/step_music.mp3")
+    org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
+      org.robolectric.shadows.util.DataSource.toDataSource(app, stepUri),
+      org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(90_000, 0)
+    )
+
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+    val multi = com.example.model.IntervalConfig(
+      id = "multi_audio_pause_test",
+      name = "Music Flow",
+      repeatCount = 1,
+      isCustom = true,
+      steps = listOf(
+        com.example.model.IntervalStep(
+          id = "m1",
+          name = "Focus",
+          durationSeconds = 60,
+          backgroundSound = NoiseProfile.CUSTOM_AUDIO,
+          customAudioUri = stepUri.toString(),
+          customAudioName = "step_music.mp3"
+        ),
+        com.example.model.IntervalStep(
+          id = "m2",
+          name = "Break",
+          durationSeconds = 30,
+          backgroundSound = null
+        )
+      )
+    )
+    vm.saveCustomIntervalPreset(multi)
+
+    vm.startInterval()
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertEquals(stepUri.toString(), vm.customAudioPlayer.currentUriString)
+
+    Thread.sleep(200)
+
+    vm.pauseInterval()
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertTrue(vm.customAudioPlayer.isPaused)
+    assertEquals(stepUri.toString(), vm.customAudioPlayer.currentUriString)
+
+    vm.startInterval()
+    assertTrue(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(stepUri.toString(), vm.customAudioPlayer.currentUriString)
+
+    vm.resetInterval()
+    assertFalse(vm.customAudioPlayer.isPlaying)
+    assertFalse(vm.customAudioPlayer.isPaused)
+    assertEquals(null, vm.customAudioPlayer.currentUriString)
+  }
+
+  @Test
+  fun `test last tab, presets category, paused timer, stopwatch laps, and interval state survive app restart`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm1 = com.example.viewmodel.ChronoViewModel(app)
+
+    // 1. Create and start a custom timer, add time, then pause in focus mode
+    vm1.createTimer(title = "Physics Lab", durationSeconds = 900L, colorHex = 0xFFFF9100L)
+    val customTimerId = vm1.timerState.value.selectedTimerId
+    vm1.startTimer(customTimerId)
+    vm1.addTimeToTimer(customTimerId, 120L)
+    vm1.pauseTimer(customTimerId)
+    val expectedTimerRemaining = vm1.timerState.value.timers.first { it.id == customTimerId }.remainingMillis
+
+    // 2. Start stopwatch, record a lap, then pause
+    vm1.startStopwatch()
+    Thread.sleep(60)
+    vm1.recordLap()
+    vm1.pauseStopwatch()
+    val expectedStopwatchElapsed = vm1.stopwatchState.value.elapsedMillis
+    val expectedLaps = vm1.stopwatchState.value.laps
+    assertTrue(expectedStopwatchElapsed > 0L)
+    assertEquals(1, expectedLaps.size)
+
+    // 3. Configure interval at a specific phase/set while paused
+    val multi = com.example.model.IntervalConfig(
+      id = "persist_multi",
+      name = "Persisted Flow",
+      repeatCount = 3,
+      isCustom = true,
+      steps = listOf(
+        com.example.model.IntervalStep(id = "p1", name = "Read", durationSeconds = 120),
+        com.example.model.IntervalStep(id = "p2", name = "Practice", durationSeconds = 60)
+      )
+    )
+    vm1.saveCustomIntervalPreset(multi)
+    vm1.startInterval()
+    vm1.pauseInterval()
+    vm1.jumpToIntervalStep(stepIndex = 1, setNumber = 2)
+    vm1.addTimeToInterval(30L)
+
+    // 4. Switch to Presets tab and select "Intervals" category, then persist synchronously
+    vm1.setTab(com.example.viewmodel.AppTab.PRESETS)
+    vm1.setPresetsCategory("Intervals")
+    vm1.persistSessionState(commitSync = true)
+
+    // Simulate process death / clearing from recent apps by creating a brand new ViewModel
+    val vm2 = com.example.viewmodel.ChronoViewModel(app)
+
+    assertEquals(com.example.viewmodel.AppTab.PRESETS, vm2.currentTab.value)
+    assertEquals(com.example.viewmodel.AppTab.PRESETS, vm2.rootShellState.value.currentTab)
+    assertEquals("Intervals", vm2.selectedPresetsCategory.value)
+
+    // Timer restored faithfully
+    assertEquals(customTimerId, vm2.timerState.value.selectedTimerId)
+    val restoredTimer = vm2.timerState.value.timers.first { it.id == customTimerId }
+    assertEquals("Physics Lab", restoredTimer.title)
+    assertEquals(expectedTimerRemaining, restoredTimer.remainingMillis)
+    assertTrue(restoredTimer.hasStarted)
+    assertFalse(restoredTimer.isRunning)
+
+    // Stopwatch restored faithfully
+    assertFalse(vm2.stopwatchState.value.isRunning)
+    assertEquals(expectedStopwatchElapsed, vm2.stopwatchState.value.elapsedMillis)
+    assertEquals(1, vm2.stopwatchState.value.laps.size)
+    assertEquals(expectedLaps.first().lapTimeMillis, vm2.stopwatchState.value.laps.first().lapTimeMillis)
+
+    // Interval restored faithfully
+    assertEquals("persist_multi", vm2.intervalState.value.config.id)
+    assertEquals(1, vm2.intervalState.value.currentStepIndex)
+    assertEquals(2, vm2.intervalState.value.currentSet)
+    assertEquals(90_000L, vm2.intervalState.value.phaseRemainingMillis)
+    assertTrue(vm2.intervalState.value.hasStarted)
+    assertFalse(vm2.intervalState.value.isRunning)
+  }
+
+  @Test
+  fun `test running timer, stopwatch, and interval fast-forward across wall-clock restart`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val repository = PresetRepository(app)
+
+    val savedAt = System.currentTimeMillis() - 2_500L // 2.5 seconds ago
+    val intervalConfig = com.example.model.IntervalConfig(
+      id = "ff_interval",
+      name = "Fast Forward",
+      warmupSec = 0,
+      workSec = 2,
+      restSec = 10,
+      sets = 2
+    )
+    repository.saveSessionState(
+      com.example.data.AppSessionState(
+        currentTab = com.example.viewmodel.AppTab.INTERVAL.name,
+        selectedPresetsCategory = "All",
+        savedAtEpochMillis = savedAt,
+        stopwatchElapsedMillis = 5_000L,
+        stopwatchIsRunning = true,
+        timers = listOf(
+          com.example.model.TimerItem(
+            id = "t_run",
+            title = "Running Timer",
+            initialDurationMillis = 60_000L,
+            remainingMillis = 30_000L,
+            isRunning = true,
+            hasStarted = true
+          )
+        ),
+        selectedTimerId = "t_run",
+        intervalConfig = intervalConfig,
+        intervalPhase = com.example.model.IntervalPhase.WORK.name,
+        intervalPhaseRemainingSeconds = 2,
+        intervalPhaseRemainingMillis = 2_000L,
+        intervalPhaseTotalMillis = 2_000L,
+        intervalCurrentSet = 1,
+        intervalCurrentStepIndex = 0,
+        intervalIsRunning = true,
+        intervalHasStarted = true,
+        intervalProgressInPhase = 1f
+      ),
+      commitSync = true
+    )
+
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+
+    // Tab restored directly to INTERVAL in focus mode
+    assertEquals(com.example.viewmodel.AppTab.INTERVAL, vm.currentTab.value)
+    assertTrue(vm.rootShellState.value.isTimerFullScreen)
+
+    // Stopwatch continued past 5_000 + 2_500 = 7_500ms
+    assertTrue(vm.stopwatchState.value.isRunning)
+    assertTrue(vm.stopwatchState.value.elapsedMillis >= 7_400L)
+
+    // Timer continued from 30_000 - 2_500 = 27_500ms
+    val restoredTimer = vm.timerState.value.timers.first()
+    assertTrue(restoredTimer.isRunning)
+    assertTrue(restoredTimer.remainingMillis <= 27_600L)
+    assertTrue(restoredTimer.remainingMillis >= 25_000L)
+
+    // Interval consumed 2_000ms of WORK set 1 and advanced into REST set 1 (~9_500ms remaining)
+    assertTrue(vm.intervalState.value.isRunning)
+    assertEquals(com.example.model.IntervalPhase.REST, vm.intervalState.value.phase)
+    assertEquals(1, vm.intervalState.value.currentSet)
+    assertTrue(vm.intervalState.value.phaseRemainingMillis <= 9_600L)
+    assertTrue(vm.intervalState.value.phaseRemainingMillis >= 8_000L)
+
+    vm.pauseStopwatch()
+    vm.pauseTimer("t_run")
+    vm.pauseInterval()
+  }
 }

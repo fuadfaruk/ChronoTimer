@@ -4,10 +4,37 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.model.IntervalConfig
 import com.example.model.IntervalStep
+import com.example.model.LapItem
+import com.example.model.StopwatchStats
+import com.example.model.TimerItem
 import com.example.model.TimerPreset
 import com.example.util.NoiseProfile
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class AppSessionState(
+  val currentTab: String = "TIMER",
+  val selectedPresetsCategory: String = "All",
+  val savedAtEpochMillis: Long = 0L,
+  val stopwatchElapsedMillis: Long = 0L,
+  val stopwatchIsRunning: Boolean = false,
+  val stopwatchLaps: List<LapItem> = emptyList(),
+  val stopwatchStats: StopwatchStats = StopwatchStats(),
+  val timers: List<TimerItem> = emptyList(),
+  val selectedTimerId: String = "default_timer",
+  val ringingTimerId: String? = null,
+  val intervalConfig: IntervalConfig? = null,
+  val intervalPhase: String = "READY",
+  val intervalPhaseRemainingSeconds: Int = 0,
+  val intervalPhaseRemainingMillis: Long = 0L,
+  val intervalPhaseTotalMillis: Long = 0L,
+  val intervalCurrentSet: Int = 1,
+  val intervalCurrentStepIndex: Int = 0,
+  val intervalIsRunning: Boolean = false,
+  val intervalHasStarted: Boolean = false,
+  val intervalProgressInPhase: Float = 1f,
+  val intervalIsCompletionRinging: Boolean = false
+)
 
 object PresetDefaults {
   val defaultTimerPresets = listOf(
@@ -103,6 +130,7 @@ class PresetRepository(context: Context) {
 
   private val KEY_CUSTOM_PRESETS = "custom_timer_presets"
   private val KEY_CUSTOM_INTERVAL_PRESETS = "custom_interval_presets"
+  private val KEY_APP_SESSION_STATE = "app_session_state_v1"
   private val KEY_SOUND_ENABLED = "setting_sound_enabled"
   private val KEY_VIBE_ENABLED = "setting_vibe_enabled"
   private val KEY_KEEP_SCREEN = "setting_keep_screen"
@@ -208,52 +236,9 @@ class PresetRepository(context: Context) {
       val list = mutableListOf<IntervalConfig>()
       for (i in 0 until jsonArray.length()) {
         val obj = jsonArray.getJSONObject(i)
-        val stepsArray = obj.optJSONArray("steps") ?: JSONArray()
-        val steps = mutableListOf<IntervalStep>()
-        for (j in 0 until stepsArray.length()) {
-          val stepObj = stepsArray.getJSONObject(j)
-          val soundName = if (stepObj.isNull("backgroundSound")) null else stepObj.optString("backgroundSound", "")
-          val sound = if (soundName.isNullOrBlank()) null else try {
-            NoiseProfile.valueOf(soundName)
-          } catch (_: Exception) {
-            null
-          }
-          val stepCustomUri = if (stepObj.isNull("customAudioUri")) {
-            null
-          } else {
-            stepObj.optString("customAudioUri", "").ifBlank { null }
-          }
-          val stepCustomName = if (stepObj.isNull("customAudioName")) {
-            null
-          } else {
-            stepObj.optString("customAudioName", "").ifBlank { null }
-          }
-          steps.add(
-            IntervalStep(
-              id = stepObj.optString("id", "step_$j"),
-              name = stepObj.optString("name", "Interval ${j + 1}"),
-              durationSeconds = stepObj.optInt("durationSeconds", 60).coerceAtLeast(1),
-              backgroundSound = sound,
-              colorHex = stepObj.optLong("colorHex", 0xFF00E676),
-              customAudioUri = stepCustomUri,
-              customAudioName = stepCustomName
-            )
-          )
-        }
-        if (steps.isNotEmpty()) {
-          list.add(
-            IntervalConfig(
-              id = obj.getString("id"),
-              name = obj.getString("name"),
-              warmupSec = 0,
-              workSec = steps.first().durationSeconds,
-              restSec = 0,
-              sets = obj.optInt("repeatCount", 1).coerceAtLeast(1),
-              steps = steps,
-              repeatCount = obj.optInt("repeatCount", 1).coerceAtLeast(1),
-              isCustom = true
-            )
-          )
+        val parsed = jsonToIntervalConfig(obj, forceCustom = true)
+        if (parsed != null && parsed.steps.isNotEmpty()) {
+          list.add(parsed)
         }
       }
       list
@@ -266,38 +251,249 @@ class PresetRepository(context: Context) {
     try {
       val jsonArray = JSONArray()
       for (preset in presets) {
-        val obj = JSONObject()
-        obj.put("id", preset.id)
-        obj.put("name", preset.name)
-        obj.put("repeatCount", preset.repeatCount.coerceAtLeast(1))
-        val stepsArray = JSONArray()
-        for (step in preset.steps) {
-          val stepObj = JSONObject()
-          stepObj.put("id", step.id)
-          stepObj.put("name", step.name)
-          stepObj.put("durationSeconds", step.durationSeconds)
-          if (step.backgroundSound != null) {
-            stepObj.put("backgroundSound", step.backgroundSound.name)
-          } else {
-            stepObj.put("backgroundSound", JSONObject.NULL)
-          }
-          stepObj.put("colorHex", step.colorHex)
-          if (!step.customAudioUri.isNullOrBlank()) {
-            stepObj.put("customAudioUri", step.customAudioUri)
-          } else {
-            stepObj.put("customAudioUri", JSONObject.NULL)
-          }
-          if (!step.customAudioName.isNullOrBlank()) {
-            stepObj.put("customAudioName", step.customAudioName)
-          } else {
-            stepObj.put("customAudioName", JSONObject.NULL)
-          }
-          stepsArray.put(stepObj)
-        }
-        obj.put("steps", stepsArray)
-        jsonArray.put(obj)
+        jsonArray.put(intervalConfigToJson(preset))
       }
       prefs.edit().putString(KEY_CUSTOM_INTERVAL_PRESETS, jsonArray.toString()).apply()
     } catch (_: Exception) {}
+  }
+
+  fun loadSessionState(): AppSessionState? {
+    val raw = prefs.getString(KEY_APP_SESSION_STATE, null) ?: return null
+    return try {
+      val obj = JSONObject(raw)
+
+      val lapsArray = obj.optJSONArray("stopwatchLaps") ?: JSONArray()
+      val laps = buildList {
+        for (i in 0 until lapsArray.length()) {
+          val lapObj = lapsArray.getJSONObject(i)
+          add(
+            LapItem(
+              lapNumber = lapObj.optInt("lapNumber", i + 1),
+              lapTimeMillis = lapObj.optLong("lapTimeMillis", 0L),
+              overallTimeMillis = lapObj.optLong("overallTimeMillis", 0L)
+            )
+          )
+        }
+      }
+
+      val statsObj = obj.optJSONObject("stopwatchStats")
+      val stats = if (statsObj != null) {
+        StopwatchStats(
+          bestLapIndex = if (statsObj.isNull("bestLapIndex")) null else statsObj.optInt("bestLapIndex"),
+          worstLapIndex = if (statsObj.isNull("worstLapIndex")) null else statsObj.optInt("worstLapIndex"),
+          averageLapMillis = statsObj.optLong("averageLapMillis", 0L)
+        )
+      } else {
+        StopwatchStats()
+      }
+
+      val timersArray = obj.optJSONArray("timers") ?: JSONArray()
+      val timers = buildList {
+        for (i in 0 until timersArray.length()) {
+          val tObj = timersArray.getJSONObject(i)
+          add(
+            TimerItem(
+              id = tObj.getString("id"),
+              title = tObj.optString("title", "Timer"),
+              initialDurationMillis = tObj.optLong("initialDurationMillis", 60_000L).coerceAtLeast(1000L),
+              remainingMillis = tObj.optLong("remainingMillis", 0L).coerceAtLeast(0L),
+              isRunning = tObj.optBoolean("isRunning", false),
+              isFinished = tObj.optBoolean("isFinished", false),
+              hasStarted = tObj.optBoolean("hasStarted", false),
+              colorHex = tObj.optLong("colorHex", 0xFF00E5FFL)
+            )
+          )
+        }
+      }
+
+      val intervalObj = obj.optJSONObject("intervalConfig")
+      val intervalConfig = if (intervalObj != null) jsonToIntervalConfig(intervalObj) else null
+
+      AppSessionState(
+        currentTab = obj.optString("currentTab", "TIMER"),
+        selectedPresetsCategory = obj.optString("selectedPresetsCategory", "All"),
+        savedAtEpochMillis = obj.optLong("savedAtEpochMillis", 0L),
+        stopwatchElapsedMillis = obj.optLong("stopwatchElapsedMillis", 0L).coerceAtLeast(0L),
+        stopwatchIsRunning = obj.optBoolean("stopwatchIsRunning", false),
+        stopwatchLaps = laps,
+        stopwatchStats = stats,
+        timers = timers,
+        selectedTimerId = obj.optString("selectedTimerId", "default_timer"),
+        ringingTimerId = if (obj.isNull("ringingTimerId")) null else obj.optString("ringingTimerId", "").ifBlank { null },
+        intervalConfig = intervalConfig,
+        intervalPhase = obj.optString("intervalPhase", "READY"),
+        intervalPhaseRemainingSeconds = obj.optInt("intervalPhaseRemainingSeconds", 0).coerceAtLeast(0),
+        intervalPhaseRemainingMillis = obj.optLong("intervalPhaseRemainingMillis", 0L).coerceAtLeast(0L),
+        intervalPhaseTotalMillis = obj.optLong("intervalPhaseTotalMillis", 0L).coerceAtLeast(0L),
+        intervalCurrentSet = obj.optInt("intervalCurrentSet", 1).coerceAtLeast(1),
+        intervalCurrentStepIndex = obj.optInt("intervalCurrentStepIndex", 0).coerceAtLeast(0),
+        intervalIsRunning = obj.optBoolean("intervalIsRunning", false),
+        intervalHasStarted = obj.optBoolean("intervalHasStarted", false),
+        intervalProgressInPhase = obj.optDouble("intervalProgressInPhase", 1.0).toFloat().coerceIn(0f, 1f),
+        intervalIsCompletionRinging = obj.optBoolean("intervalIsCompletionRinging", false)
+      )
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun saveSessionState(state: AppSessionState, commitSync: Boolean = false) {
+    try {
+      val obj = JSONObject()
+      obj.put("currentTab", state.currentTab)
+      obj.put("selectedPresetsCategory", state.selectedPresetsCategory)
+      obj.put("savedAtEpochMillis", state.savedAtEpochMillis)
+
+      obj.put("stopwatchElapsedMillis", state.stopwatchElapsedMillis)
+      obj.put("stopwatchIsRunning", state.stopwatchIsRunning)
+
+      val lapsArray = JSONArray()
+      for (lap in state.stopwatchLaps) {
+        val lapObj = JSONObject()
+        lapObj.put("lapNumber", lap.lapNumber)
+        lapObj.put("lapTimeMillis", lap.lapTimeMillis)
+        lapObj.put("overallTimeMillis", lap.overallTimeMillis)
+        lapsArray.put(lapObj)
+      }
+      obj.put("stopwatchLaps", lapsArray)
+
+      val statsObj = JSONObject()
+      statsObj.put("bestLapIndex", state.stopwatchStats.bestLapIndex ?: JSONObject.NULL)
+      statsObj.put("worstLapIndex", state.stopwatchStats.worstLapIndex ?: JSONObject.NULL)
+      statsObj.put("averageLapMillis", state.stopwatchStats.averageLapMillis)
+      obj.put("stopwatchStats", statsObj)
+
+      val timersArray = JSONArray()
+      for (timer in state.timers) {
+        val tObj = JSONObject()
+        tObj.put("id", timer.id)
+        tObj.put("title", timer.title)
+        tObj.put("initialDurationMillis", timer.initialDurationMillis)
+        tObj.put("remainingMillis", timer.remainingMillis)
+        tObj.put("isRunning", timer.isRunning)
+        tObj.put("isFinished", timer.isFinished)
+        tObj.put("hasStarted", timer.hasStarted)
+        tObj.put("colorHex", timer.colorHex)
+        timersArray.put(tObj)
+      }
+      obj.put("timers", timersArray)
+      obj.put("selectedTimerId", state.selectedTimerId)
+      obj.put("ringingTimerId", state.ringingTimerId ?: JSONObject.NULL)
+
+      if (state.intervalConfig != null) {
+        obj.put("intervalConfig", intervalConfigToJson(state.intervalConfig))
+      } else {
+        obj.put("intervalConfig", JSONObject.NULL)
+      }
+      obj.put("intervalPhase", state.intervalPhase)
+      obj.put("intervalPhaseRemainingSeconds", state.intervalPhaseRemainingSeconds)
+      obj.put("intervalPhaseRemainingMillis", state.intervalPhaseRemainingMillis)
+      obj.put("intervalPhaseTotalMillis", state.intervalPhaseTotalMillis)
+      obj.put("intervalCurrentSet", state.intervalCurrentSet)
+      obj.put("intervalCurrentStepIndex", state.intervalCurrentStepIndex)
+      obj.put("intervalIsRunning", state.intervalIsRunning)
+      obj.put("intervalHasStarted", state.intervalHasStarted)
+      obj.put("intervalProgressInPhase", state.intervalProgressInPhase.toDouble())
+      obj.put("intervalIsCompletionRinging", state.intervalIsCompletionRinging)
+
+      val editor = prefs.edit().putString(KEY_APP_SESSION_STATE, obj.toString())
+      if (commitSync) {
+        editor.commit()
+      } else {
+        editor.apply()
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun intervalConfigToJson(config: IntervalConfig): JSONObject {
+    val obj = JSONObject()
+    obj.put("id", config.id)
+    obj.put("name", config.name)
+    obj.put("warmupSec", config.warmupSec)
+    obj.put("workSec", config.workSec)
+    obj.put("restSec", config.restSec)
+    obj.put("sets", config.sets)
+    obj.put("repeatCount", config.repeatCount.coerceAtLeast(1))
+    obj.put("isCustom", config.isCustom)
+    val stepsArray = JSONArray()
+    for (step in config.steps) {
+      val stepObj = JSONObject()
+      stepObj.put("id", step.id)
+      stepObj.put("name", step.name)
+      stepObj.put("durationSeconds", step.durationSeconds)
+      if (step.backgroundSound != null) {
+        stepObj.put("backgroundSound", step.backgroundSound.name)
+      } else {
+        stepObj.put("backgroundSound", JSONObject.NULL)
+      }
+      stepObj.put("colorHex", step.colorHex)
+      if (!step.customAudioUri.isNullOrBlank()) {
+        stepObj.put("customAudioUri", step.customAudioUri)
+      } else {
+        stepObj.put("customAudioUri", JSONObject.NULL)
+      }
+      if (!step.customAudioName.isNullOrBlank()) {
+        stepObj.put("customAudioName", step.customAudioName)
+      } else {
+        stepObj.put("customAudioName", JSONObject.NULL)
+      }
+      stepsArray.put(stepObj)
+    }
+    obj.put("steps", stepsArray)
+    return obj
+  }
+
+  private fun jsonToIntervalConfig(obj: JSONObject, forceCustom: Boolean = false): IntervalConfig? {
+    return try {
+      val stepsArray = obj.optJSONArray("steps") ?: JSONArray()
+      val steps = mutableListOf<IntervalStep>()
+      for (j in 0 until stepsArray.length()) {
+        val stepObj = stepsArray.getJSONObject(j)
+        val soundName = if (stepObj.isNull("backgroundSound")) null else stepObj.optString("backgroundSound", "")
+        val sound = if (soundName.isNullOrBlank()) null else try {
+          NoiseProfile.valueOf(soundName)
+        } catch (_: Exception) {
+          null
+        }
+        val stepCustomUri = if (stepObj.isNull("customAudioUri")) {
+          null
+        } else {
+          stepObj.optString("customAudioUri", "").ifBlank { null }
+        }
+        val stepCustomName = if (stepObj.isNull("customAudioName")) {
+          null
+        } else {
+          stepObj.optString("customAudioName", "").ifBlank { null }
+        }
+        steps.add(
+          IntervalStep(
+            id = stepObj.optString("id", "step_$j"),
+            name = stepObj.optString("name", "Interval ${j + 1}"),
+            durationSeconds = stepObj.optInt("durationSeconds", 60).coerceAtLeast(1),
+            backgroundSound = sound,
+            colorHex = stepObj.optLong("colorHex", 0xFF00E676),
+            customAudioUri = stepCustomUri,
+            customAudioName = stepCustomName
+          )
+        )
+      }
+
+      val isCustom = forceCustom || obj.optBoolean("isCustom", false)
+      val repeatCount = obj.optInt("repeatCount", 1).coerceAtLeast(1)
+      val fallbackWork = steps.firstOrNull()?.durationSeconds ?: 20
+      IntervalConfig(
+        id = obj.getString("id"),
+        name = obj.getString("name"),
+        warmupSec = obj.optInt("warmupSec", 0).coerceAtLeast(0),
+        workSec = obj.optInt("workSec", fallbackWork).coerceAtLeast(1),
+        restSec = obj.optInt("restSec", 0).coerceAtLeast(0),
+        sets = obj.optInt("sets", repeatCount).coerceAtLeast(1),
+        steps = steps,
+        repeatCount = repeatCount,
+        isCustom = isCustom
+      )
+    } catch (_: Exception) {
+      null
+    }
   }
 }

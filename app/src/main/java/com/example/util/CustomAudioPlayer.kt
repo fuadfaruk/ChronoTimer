@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
@@ -14,11 +15,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Plays a user-selected device audio Uri on a seamless loop using Android MediaPlayer.
- * Lifecycle operations (data source setup, prepare, stop, release) run off the UI thread.
+ * Lifecycle operations (data source setup, prepare, pause, resume, stop, release) run off the UI thread.
  */
 class CustomAudioPlayer(private val context: Context) {
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val prepareScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val controlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
   private val playerLock = Any()
 
   private var mediaPlayer: MediaPlayer? = null
@@ -27,6 +31,10 @@ class CustomAudioPlayer(private val context: Context) {
 
   @Volatile
   var isPlaying: Boolean = false
+    private set
+
+  @Volatile
+  var isPaused: Boolean = false
     private set
 
   @Volatile
@@ -46,11 +54,45 @@ class CustomAudioPlayer(private val context: Context) {
     val uriStr = uri.toString()
 
     synchronized(playerLock) {
-      if (isPlaying && currentUriString == uriStr && mediaPlayer != null) {
+      if (currentUriString == uriStr && (mediaPlayer != null || prepareJob?.isActive == true)) {
         targetVolume = clampedVolume
-        try {
-          mediaPlayer?.setVolume(clampedVolume, clampedVolume)
-        } catch (_: Exception) {
+        val mp = mediaPlayer
+        val sessionId = activeSessionId
+        if (isPlaying) {
+          if (mp != null) {
+            controlScope.launch {
+              synchronized(playerLock) {
+                if (activeSessionId == sessionId && isPlaying && mediaPlayer === mp) {
+                  try {
+                    val vol = targetVolume
+                    mp.setVolume(vol, vol)
+                  } catch (_: Exception) {
+                  }
+                }
+              }
+            }
+          }
+          return
+        }
+
+        // Resume paused playback from where it left off on the same URI
+        isPlaying = true
+        isPaused = false
+        if (mp != null) {
+          controlScope.launch {
+            synchronized(playerLock) {
+              if (activeSessionId == sessionId && isPlaying && mediaPlayer === mp) {
+                try {
+                  val vol = targetVolume
+                  mp.setVolume(vol, vol)
+                  if (!mp.isPlaying) {
+                    mp.start()
+                  }
+                } catch (_: Exception) {
+                }
+              }
+            }
+          }
         }
         return
       }
@@ -60,11 +102,12 @@ class CustomAudioPlayer(private val context: Context) {
       targetVolume = clampedVolume
       currentUriString = uriStr
       isPlaying = true
+      isPaused = false
 
       prepareJob?.cancel()
       releasePlayerLocked()
 
-      prepareJob = scope.launch {
+      prepareJob = prepareScope.launch {
         var player: MediaPlayer? = null
         try {
           val mp = MediaPlayer().apply {
@@ -81,6 +124,7 @@ class CustomAudioPlayer(private val context: Context) {
               val shouldReport = synchronized(playerLock) {
                 if (activeSessionId == sessionId) {
                   this@CustomAudioPlayer.isPlaying = false
+                  this@CustomAudioPlayer.isPaused = false
                   this@CustomAudioPlayer.currentUriString = null
                   releasePlayerLocked()
                   true
@@ -97,28 +141,50 @@ class CustomAudioPlayer(private val context: Context) {
           player = mp
           mp.prepare()
 
-          val shouldStart = synchronized(playerLock) {
-            if (!isActive || !isPlaying || activeSessionId != sessionId) {
-              false
-            } else {
+          var shouldKeep = false
+          var shouldStart = false
+          synchronized(playerLock) {
+            if (isActive && activeSessionId == sessionId && (isPlaying || isPaused)) {
               mediaPlayer = mp
-              val vol = targetVolume
-              mp.setVolume(vol, vol)
-              true
+              shouldKeep = true
+              shouldStart = isPlaying
             }
           }
 
-          if (shouldStart) {
-            mp.start()
+          if (shouldKeep) {
+            if (shouldStart) {
+              controlScope.launch {
+                synchronized(playerLock) {
+                  if (activeSessionId == sessionId && isPlaying && mediaPlayer === mp) {
+                    try {
+                      val vol = targetVolume
+                      mp.setVolume(vol, vol)
+                      if (!mp.isPlaying) {
+                        mp.start()
+                      }
+                    } catch (_: Exception) {
+                    }
+                  }
+                }
+              }
+            }
           } else {
-            safeRelease(mp)
+            controlScope.launch {
+              safeRelease(mp)
+            }
           }
         } catch (e: Exception) {
           Log.w("CustomAudioPlayer", "Failed to start custom audio: ${e.message}")
-          safeRelease(player)
+          val p = player
+          if (p != null) {
+            controlScope.launch {
+              safeRelease(p)
+            }
+          }
           val shouldReport = synchronized(playerLock) {
             if (activeSessionId == sessionId) {
               isPlaying = false
+              isPaused = false
               currentUriString = null
               mediaPlayer = null
               true
@@ -134,13 +200,51 @@ class CustomAudioPlayer(private val context: Context) {
     }
   }
 
+  fun pause() {
+    val mp: MediaPlayer?
+    val sessionId: Long
+    synchronized(playerLock) {
+      if (!isPlaying) return
+      isPlaying = false
+      isPaused = true
+      mp = mediaPlayer
+      sessionId = activeSessionId
+    }
+    if (mp != null) {
+      controlScope.launch {
+        synchronized(playerLock) {
+          if (activeSessionId == sessionId && !isPlaying && isPaused && mediaPlayer === mp) {
+            try {
+              if (mp.isPlaying) {
+                mp.pause()
+              }
+            } catch (_: Exception) {
+            }
+          }
+        }
+      }
+    }
+  }
+
   fun updateVolume(newVolume: Float) {
     val clamped = newVolume.coerceIn(0f, 1f)
-    targetVolume = clamped
+    val mp: MediaPlayer?
+    val sessionId: Long
     synchronized(playerLock) {
-      try {
-        mediaPlayer?.setVolume(clamped, clamped)
-      } catch (_: Exception) {
+      targetVolume = clamped
+      mp = mediaPlayer
+      sessionId = activeSessionId
+    }
+    if (mp != null) {
+      controlScope.launch {
+        synchronized(playerLock) {
+          if (activeSessionId == sessionId && mediaPlayer === mp) {
+            try {
+              mp.setVolume(clamped, clamped)
+            } catch (_: Exception) {
+            }
+          }
+        }
       }
     }
   }
@@ -149,9 +253,10 @@ class CustomAudioPlayer(private val context: Context) {
     val jobToCancel: Job?
     val playerToRelease: MediaPlayer?
     synchronized(playerLock) {
-      if (!isPlaying && mediaPlayer == null && prepareJob == null) return
+      if (!isPlaying && !isPaused && mediaPlayer == null && prepareJob == null && currentUriString == null) return
       activeSessionId++
       isPlaying = false
+      isPaused = false
       currentUriString = null
       jobToCancel = prepareJob
       prepareJob = null
@@ -160,7 +265,7 @@ class CustomAudioPlayer(private val context: Context) {
     }
     jobToCancel?.cancel()
     if (playerToRelease != null) {
-      scope.launch {
+      controlScope.launch {
         safeRelease(playerToRelease)
       }
     }
@@ -174,7 +279,7 @@ class CustomAudioPlayer(private val context: Context) {
     val old = mediaPlayer
     mediaPlayer = null
     if (old != null) {
-      scope.launch {
+      controlScope.launch {
         safeRelease(old)
       }
     }
