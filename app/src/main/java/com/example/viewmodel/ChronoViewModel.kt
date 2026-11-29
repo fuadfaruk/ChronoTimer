@@ -67,9 +67,11 @@ data class IntervalUiState(
   val phase: IntervalPhase = IntervalPhase.READY,
   val phaseRemainingSeconds: Int = 0,
   val phaseRemainingMillis: Long = 0L,
+  val phaseTotalMillis: Long = 0L,
   val currentSet: Int = 1,
   val currentStepIndex: Int = 0,
   val isRunning: Boolean = false,
+  val hasStarted: Boolean = false,
   val progressInPhase: Float = 1f,
   val isCompletionRinging: Boolean = false
 ) {
@@ -180,7 +182,8 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       IntervalUiState(
         config = initial,
         phaseRemainingSeconds = initialSec,
-        phaseRemainingMillis = initialSec * 1000L
+        phaseRemainingMillis = initialSec * 1000L,
+        phaseTotalMillis = initialSec * 1000L
       )
     }
   )
@@ -232,7 +235,8 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       ?: timer.timers.firstOrNull()
     val anyTimerRunning = timer.timers.any { it.isRunning }
     val isAnyActive = stopwatch.isRunning || anyTimerRunning || interval.isRunning
-    val isTimerFullScreen = tab == AppTab.TIMER && activeTimer?.hasStarted == true
+    val isTimerFullScreen = (tab == AppTab.TIMER && activeTimer?.hasStarted == true) ||
+      (tab == AppTab.INTERVAL && interval.hasStarted)
 
     RootShellUiState(
       currentTab = tab,
@@ -641,9 +645,11 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       phase = IntervalPhase.READY,
       phaseRemainingSeconds = initialSec,
       phaseRemainingMillis = initialSec * 1000L,
+      phaseTotalMillis = initialSec * 1000L,
       currentSet = 1,
       currentStepIndex = 0,
       isRunning = false,
+      hasStarted = false,
       progressInPhase = 1f,
       isCompletionRinging = false
     )
@@ -680,22 +686,30 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       val startSet = if (isRestartFromFinished) 1 else current.currentSet.coerceIn(1, current.config.repeatCount.coerceAtLeast(1))
       val stepDuration = steps[startStepIndex].durationSeconds.coerceAtLeast(1)
       val stepTotalMillis = stepDuration * 1000L
-      val initialMillis = if (isRestartFromFinished || current.phaseRemainingMillis <= 0L) {
-        stepTotalMillis
+      val isFreshStart = isRestartFromFinished || current.phase == IntervalPhase.READY || current.phaseRemainingMillis <= 0L
+      val initialMillis = if (isFreshStart) {
+        if (current.phase == IntervalPhase.READY && current.phaseRemainingMillis > stepTotalMillis) {
+          current.phaseRemainingMillis
+        } else {
+          stepTotalMillis
+        }
       } else {
-        current.phaseRemainingMillis.coerceAtMost(stepTotalMillis)
+        current.phaseRemainingMillis
       }
+      val effectiveTotalMillis = maxOf(stepTotalMillis, current.phaseTotalMillis, initialMillis)
       val initialSeconds = ((initialMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
 
       _intervalState.update {
         it.copy(
           isRunning = true,
+          hasStarted = true,
           phase = IntervalPhase.WORK,
           currentStepIndex = startStepIndex,
           currentSet = startSet,
           phaseRemainingSeconds = initialSeconds,
           phaseRemainingMillis = initialMillis,
-          progressInPhase = (initialMillis.toFloat() / stepTotalMillis.toFloat()).coerceIn(0f, 1f),
+          phaseTotalMillis = effectiveTotalMillis,
+          progressInPhase = (initialMillis.toFloat() / effectiveTotalMillis.toFloat()).coerceIn(0f, 1f),
           isCompletionRinging = false
         )
       }
@@ -714,22 +728,25 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         IntervalPhase.REST -> current.config.restSec
         else -> current.config.workSec
       }.coerceAtLeast(1)
-      val phaseTotalMillis = phaseTotalSec * 1000L
+      val baseTotalMillis = phaseTotalSec * 1000L
       val initialMillis = if (isRestartFromFinished || current.phaseRemainingMillis <= 0L) {
-        phaseTotalMillis
+        baseTotalMillis
       } else {
-        current.phaseRemainingMillis.coerceAtMost(phaseTotalMillis)
+        current.phaseRemainingMillis
       }
+      val effectiveTotalMillis = maxOf(baseTotalMillis, current.phaseTotalMillis, initialMillis)
       val initialSeconds = ((initialMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
 
       _intervalState.update {
         it.copy(
           isRunning = true,
+          hasStarted = true,
           phase = nextPhase,
           currentSet = startSet,
           phaseRemainingSeconds = initialSeconds,
           phaseRemainingMillis = initialMillis,
-          progressInPhase = (initialMillis.toFloat() / phaseTotalMillis.toFloat()).coerceIn(0f, 1f),
+          phaseTotalMillis = effectiveTotalMillis,
+          progressInPhase = (initialMillis.toFloat() / effectiveTotalMillis.toFloat()).coerceIn(0f, 1f),
           isCompletionRinging = false
         )
       }
@@ -764,8 +781,10 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
           if (newSec != s.phaseRemainingSeconds && newSec in 1..3) {
             soundHapticHelper.playCountdownBeep(_settings.value.soundEnabled, isFinalGo = false)
           }
-          val totalSec = totalSecondsForState(s).coerceAtLeast(1)
-          val progress = (newMillis.toFloat() / (totalSec * 1000f)).coerceIn(0f, 1f)
+          val totalMillis = s.phaseTotalMillis
+            .coerceAtLeast(totalSecondsForState(s) * 1000L)
+            .coerceAtLeast(1L)
+          val progress = (newMillis.toFloat() / totalMillis.toFloat()).coerceIn(0f, 1f)
           _intervalState.update {
             it.copy(
               phaseRemainingSeconds = newSec,
@@ -783,6 +802,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       s.currentStep?.durationSeconds ?: 1
     } else {
       when (s.phase) {
+        IntervalPhase.READY -> initialIntervalSeconds(s.config)
         IntervalPhase.PREPARE -> s.config.warmupSec
         IntervalPhase.WORK -> s.config.workSec
         IntervalPhase.REST -> s.config.restSec
@@ -810,24 +830,28 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       if (s.currentStepIndex + 1 < steps.size) {
         val nextIdx = s.currentStepIndex + 1
         val nextStep = steps[nextIdx]
+        val nextMillis = nextStep.durationSeconds * 1000L
         _intervalState.update {
           it.copy(
-            phase = if (it.isRunning) IntervalPhase.WORK else it.phase,
+            phase = if (it.isRunning || it.hasStarted) IntervalPhase.WORK else it.phase,
             currentStepIndex = nextIdx,
             phaseRemainingSeconds = nextStep.durationSeconds,
-            phaseRemainingMillis = nextStep.durationSeconds * 1000L,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
             progressInPhase = 1f
           )
         }
       } else if (s.currentSet < totalCycles) {
         val nextStep = steps.first()
+        val nextMillis = nextStep.durationSeconds * 1000L
         _intervalState.update {
           it.copy(
-            phase = if (it.isRunning) IntervalPhase.WORK else it.phase,
+            phase = if (it.isRunning || it.hasStarted) IntervalPhase.WORK else it.phase,
             currentStepIndex = 0,
             currentSet = it.currentSet + 1,
             phaseRemainingSeconds = nextStep.durationSeconds,
-            phaseRemainingMillis = nextStep.durationSeconds * 1000L,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
             progressInPhase = 1f
           )
         }
@@ -842,7 +866,9 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
             phase = IntervalPhase.FINISHED,
             phaseRemainingSeconds = 0,
             phaseRemainingMillis = 0L,
+            phaseTotalMillis = 0L,
             isRunning = false,
+            hasStarted = false,
             progressInPhase = 0f,
             isCompletionRinging = triggerAlarmOnFinish
           )
@@ -854,11 +880,13 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
 
     when (s.phase) {
       IntervalPhase.PREPARE -> {
+        val nextMillis = s.config.workSec * 1000L
         _intervalState.update {
           it.copy(
             phase = IntervalPhase.WORK,
             phaseRemainingSeconds = it.config.workSec,
-            phaseRemainingMillis = it.config.workSec * 1000L,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
             progressInPhase = 1f
           )
         }
@@ -875,26 +903,32 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
               phase = IntervalPhase.FINISHED,
               phaseRemainingSeconds = 0,
               phaseRemainingMillis = 0L,
+              phaseTotalMillis = 0L,
               isRunning = false,
+              hasStarted = false,
               progressInPhase = 0f,
               isCompletionRinging = triggerAlarmOnFinish
             )
           }
         } else if (s.config.restSec > 0) {
+          val nextMillis = s.config.restSec * 1000L
           _intervalState.update {
             it.copy(
               phase = IntervalPhase.REST,
               phaseRemainingSeconds = it.config.restSec,
-              phaseRemainingMillis = it.config.restSec * 1000L,
+              phaseRemainingMillis = nextMillis,
+              phaseTotalMillis = nextMillis,
               progressInPhase = 1f
             )
           }
         } else {
+          val nextMillis = s.config.workSec * 1000L
           _intervalState.update {
             it.copy(
               phase = IntervalPhase.WORK,
               phaseRemainingSeconds = it.config.workSec,
-              phaseRemainingMillis = it.config.workSec * 1000L,
+              phaseRemainingMillis = nextMillis,
+              phaseTotalMillis = nextMillis,
               currentSet = it.currentSet + 1,
               progressInPhase = 1f
             )
@@ -902,11 +936,13 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
       IntervalPhase.REST -> {
+        val nextMillis = s.config.workSec * 1000L
         _intervalState.update {
           it.copy(
             phase = IntervalPhase.WORK,
             phaseRemainingSeconds = it.config.workSec,
-            phaseRemainingMillis = it.config.workSec * 1000L,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
             currentSet = it.currentSet + 1,
             progressInPhase = 1f
           )
@@ -930,13 +966,16 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         val nextIdx = if (s.phase == IntervalPhase.FINISHED) 0 else (s.currentStepIndex + 1) % steps.size
         val nextSet = if (s.phase == IntervalPhase.FINISHED) 1 else s.currentSet
         val step = steps[nextIdx]
+        val nextMillis = step.durationSeconds * 1000L
         _intervalState.update {
           it.copy(
             phase = IntervalPhase.READY,
             currentStepIndex = nextIdx,
             currentSet = nextSet,
             phaseRemainingSeconds = step.durationSeconds,
-            phaseRemainingMillis = step.durationSeconds * 1000L,
+            phaseRemainingMillis = nextMillis,
+            phaseTotalMillis = nextMillis,
+            hasStarted = false,
             progressInPhase = 1f,
             isCompletionRinging = false
           )
@@ -951,33 +990,39 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     when (s.phase) {
       IntervalPhase.READY -> {
         if (s.config.warmupSec > 0) {
+          val nextMillis = s.config.workSec * 1000L
           _intervalState.update {
             it.copy(
               phase = IntervalPhase.WORK,
               currentSet = 1,
               phaseRemainingSeconds = it.config.workSec,
-              phaseRemainingMillis = it.config.workSec * 1000L,
+              phaseRemainingMillis = nextMillis,
+              phaseTotalMillis = nextMillis,
               progressInPhase = 1f,
               isCompletionRinging = false
             )
           }
         } else if (s.config.restSec > 0 && s.currentSet < s.config.sets) {
+          val nextMillis = s.config.restSec * 1000L
           _intervalState.update {
             it.copy(
               phase = IntervalPhase.REST,
               phaseRemainingSeconds = it.config.restSec,
-              phaseRemainingMillis = it.config.restSec * 1000L,
+              phaseRemainingMillis = nextMillis,
+              phaseTotalMillis = nextMillis,
               progressInPhase = 1f,
               isCompletionRinging = false
             )
           }
         } else if (s.currentSet < s.config.sets) {
+          val nextMillis = s.config.workSec * 1000L
           _intervalState.update {
             it.copy(
               phase = IntervalPhase.WORK,
               currentSet = it.currentSet + 1,
               phaseRemainingSeconds = it.config.workSec,
-              phaseRemainingMillis = it.config.workSec * 1000L,
+              phaseRemainingMillis = nextMillis,
+              phaseTotalMillis = nextMillis,
               progressInPhase = 1f,
               isCompletionRinging = false
             )
@@ -989,12 +1034,15 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       }
       IntervalPhase.FINISHED -> {
         val initialSec = initialIntervalSeconds(s.config)
+        val initialMillis = initialSec * 1000L
         _intervalState.update {
           it.copy(
             phase = IntervalPhase.READY,
             currentSet = 1,
             phaseRemainingSeconds = initialSec,
-            phaseRemainingMillis = initialSec * 1000L,
+            phaseRemainingMillis = initialMillis,
+            phaseTotalMillis = initialMillis,
+            hasStarted = false,
             progressInPhase = 1f,
             isCompletionRinging = false
           )
@@ -1007,24 +1055,89 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun jumpToIntervalStep(stepIndex: Int) {
+  fun jumpToIntervalStep(stepIndex: Int, setNumber: Int? = null) {
     val s = _intervalState.value
     if (!s.config.isMultiStep || stepIndex !in s.config.steps.indices) return
     stopIntervalAlarmIfRinging()
     val step = s.config.steps[stepIndex]
+    val nextMillis = step.durationSeconds * 1000L
+    val totalCycles = s.config.repeatCount.coerceAtLeast(1)
+    val nextSet = setNumber?.coerceIn(1, totalCycles)
+      ?: if (s.phase == IntervalPhase.FINISHED) 1 else s.currentSet.coerceIn(1, totalCycles)
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
     _intervalState.update {
       it.copy(
         currentStepIndex = stepIndex,
-        currentSet = if (it.phase == IntervalPhase.FINISHED) 1 else it.currentSet,
-        phase = if (it.isRunning) IntervalPhase.WORK else IntervalPhase.READY,
+        currentSet = nextSet,
+        phase = if (it.isRunning || it.hasStarted) IntervalPhase.WORK else IntervalPhase.READY,
         phaseRemainingSeconds = step.durationSeconds,
-        phaseRemainingMillis = step.durationSeconds * 1000L,
+        phaseRemainingMillis = nextMillis,
+        phaseTotalMillis = nextMillis,
         progressInPhase = 1f,
         isCompletionRinging = false
       )
     }
     syncWhiteNoise()
+  }
+
+  fun jumpToStandardIntervalPhase(phase: IntervalPhase, setNumber: Int) {
+    val s = _intervalState.value
+    if (s.config.isMultiStep) return
+    stopIntervalAlarmIfRinging()
+
+    val clampedSet = setNumber.coerceIn(1, s.config.sets.coerceAtLeast(1))
+    val targetPhase = when (phase) {
+      IntervalPhase.PREPARE -> if (s.config.warmupSec > 0) IntervalPhase.PREPARE else IntervalPhase.WORK
+      IntervalPhase.REST -> if (s.config.restSec > 0 && clampedSet < s.config.sets) IntervalPhase.REST else IntervalPhase.WORK
+      IntervalPhase.WORK -> IntervalPhase.WORK
+      else -> IntervalPhase.WORK
+    }
+    val durationSec = when (targetPhase) {
+      IntervalPhase.PREPARE -> s.config.warmupSec
+      IntervalPhase.REST -> s.config.restSec
+      else -> s.config.workSec
+    }.coerceAtLeast(1)
+    val nextMillis = durationSec * 1000L
+
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+    soundHapticHelper.vibrateClick(_settings.value.vibrationEnabled)
+    _intervalState.update {
+      it.copy(
+        phase = targetPhase,
+        currentSet = clampedSet,
+        phaseRemainingSeconds = durationSec,
+        phaseRemainingMillis = nextMillis,
+        phaseTotalMillis = nextMillis,
+        progressInPhase = 1f,
+        isCompletionRinging = false
+      )
+    }
+    syncWhiteNoise()
+  }
+
+  fun addTimeToInterval(additionalSeconds: Long) {
+    if (additionalSeconds <= 0L) return
+    val current = _intervalState.value
+    if (current.phase == IntervalPhase.FINISHED) return
+
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+    soundHapticHelper.vibrateClick(_settings.value.vibrationEnabled)
+
+    val addMillis = additionalSeconds * 1000L
+    _intervalState.update { s ->
+      val baseTotalMillis = totalSecondsForState(s).coerceAtLeast(1) * 1000L
+      val currentTotal = maxOf(s.phaseTotalMillis, baseTotalMillis)
+      val newRemMillis = s.phaseRemainingMillis + addMillis
+      val newTotalMillis = maxOf(currentTotal, newRemMillis)
+      val newSec = ((newRemMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
+      val newProgress = (newRemMillis.toFloat() / newTotalMillis.toFloat()).coerceIn(0f, 1f)
+      s.copy(
+        phaseRemainingMillis = newRemMillis,
+        phaseRemainingSeconds = newSec,
+        phaseTotalMillis = newTotalMillis,
+        progressInPhase = newProgress
+      )
+    }
   }
 
   fun pauseInterval(playClick: Boolean = true) {
@@ -1043,15 +1156,18 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     pauseInterval(playClick = false)
     val config = _intervalState.value.config
     val initialSec = initialIntervalSeconds(config)
+    val initialMillis = initialSec * 1000L
     _intervalState.update {
       IntervalUiState(
         config = config,
         phase = IntervalPhase.READY,
         phaseRemainingSeconds = initialSec,
-        phaseRemainingMillis = initialSec * 1000L,
+        phaseRemainingMillis = initialMillis,
+        phaseTotalMillis = initialMillis,
         currentSet = 1,
         currentStepIndex = 0,
         isRunning = false,
+        hasStarted = false,
         progressInPhase = 1f,
         isCompletionRinging = false
       )

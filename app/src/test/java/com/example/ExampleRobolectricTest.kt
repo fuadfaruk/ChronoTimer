@@ -391,4 +391,93 @@ class ExampleRobolectricTest {
     assertEquals(null, repository.getCustomAudioUri())
     assertEquals(null, repository.getCustomAudioName())
   }
+
+  @Test
+  fun `test interval focus mode hasStarted lifecycle and addTimeToInterval`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+
+    vm.setTab(com.example.viewmodel.AppTab.INTERVAL)
+
+    // Initially in standby mode
+    assertFalse(vm.intervalState.value.hasStarted)
+    assertFalse(vm.intervalState.value.isRunning)
+    assertFalse(vm.rootShellState.value.isTimerFullScreen)
+
+    // Start interval -> enters focus mode
+    vm.startInterval()
+    assertTrue(vm.intervalState.value.hasStarted)
+    assertTrue(vm.intervalState.value.isRunning)
+    assertTrue(vm.rootShellState.value.isTimerFullScreen)
+
+    // Pause interval -> stays in focus mode so Reset becomes visible
+    vm.pauseInterval()
+    assertTrue(vm.intervalState.value.hasStarted)
+    assertFalse(vm.intervalState.value.isRunning)
+    assertTrue(vm.rootShellState.value.isTimerFullScreen)
+
+    // Add time while paused -> extends remaining & total phase millis
+    val beforeRemMillis = vm.intervalState.value.phaseRemainingMillis
+    vm.addTimeToInterval(60L)
+    val afterRemMillis = vm.intervalState.value.phaseRemainingMillis
+    assertEquals(beforeRemMillis + 60_000L, afterRemMillis)
+    assertTrue(vm.intervalState.value.phaseTotalMillis >= afterRemMillis)
+
+    // Resume interval -> preserves added time
+    vm.startInterval()
+    assertTrue(vm.intervalState.value.isRunning)
+    assertTrue(vm.intervalState.value.phaseRemainingMillis >= beforeRemMillis + 50_000L)
+
+    // Reset interval -> exits focus mode back to standby
+    vm.resetInterval()
+    assertFalse(vm.intervalState.value.hasStarted)
+    assertFalse(vm.intervalState.value.isRunning)
+    assertFalse(vm.rootShellState.value.isTimerFullScreen)
+  }
+
+  @Test
+  fun `test jumping directly to any standard interval phase or multi-step cycle while paused`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+
+    val pomodoro = com.example.data.PresetDefaults.defaultIntervalConfigs.first()
+    vm.selectIntervalConfig(pomodoro)
+    vm.startInterval()
+    vm.pauseInterval()
+
+    // Jump to Break 2 while paused
+    vm.jumpToStandardIntervalPhase(com.example.model.IntervalPhase.REST, setNumber = 2)
+    assertTrue(vm.intervalState.value.hasStarted)
+    assertFalse(vm.intervalState.value.isRunning)
+    assertEquals(com.example.model.IntervalPhase.REST, vm.intervalState.value.phase)
+    assertEquals(2, vm.intervalState.value.currentSet)
+    assertEquals(pomodoro.restSec, vm.intervalState.value.phaseRemainingSeconds)
+
+    // Jump to Study 4 while paused
+    vm.jumpToStandardIntervalPhase(com.example.model.IntervalPhase.WORK, setNumber = 4)
+    assertEquals(com.example.model.IntervalPhase.WORK, vm.intervalState.value.phase)
+    assertEquals(4, vm.intervalState.value.currentSet)
+    assertEquals(pomodoro.workSec, vm.intervalState.value.phaseRemainingSeconds)
+
+    // Multi-step across cycles
+    val multi = com.example.model.IntervalConfig(
+      id = "multi_cycle_jump",
+      name = "Cycle Jump",
+      repeatCount = 3,
+      isCustom = true,
+      steps = listOf(
+        com.example.model.IntervalStep(id = "a", name = "Read", durationSeconds = 60),
+        com.example.model.IntervalStep(id = "b", name = "Recall", durationSeconds = 45)
+      )
+    )
+    vm.saveCustomIntervalPreset(multi)
+    vm.startInterval()
+    vm.pauseInterval()
+
+    vm.jumpToIntervalStep(stepIndex = 1, setNumber = 3)
+    assertEquals(1, vm.intervalState.value.currentStepIndex)
+    assertEquals(3, vm.intervalState.value.currentSet)
+    assertEquals(45, vm.intervalState.value.phaseRemainingSeconds)
+    assertTrue(vm.intervalState.value.hasStarted)
+  }
 }

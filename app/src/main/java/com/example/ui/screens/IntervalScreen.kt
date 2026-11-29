@@ -6,20 +6,27 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -50,9 +58,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -81,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -113,6 +120,7 @@ private data class IntervalScreenMeta(
   val currentSet: Int,
   val currentStepIndex: Int,
   val isRunning: Boolean,
+  val hasStarted: Boolean,
   val isCompletionRinging: Boolean
 )
 
@@ -122,13 +130,32 @@ private data class IntervalAudioMeta(
   val isWhiteNoisePlaying: Boolean,
   val whiteNoiseProfile: NoiseProfile,
   val customAudioUri: String?,
-  val customAudioName: String?
+  val customAudioName: String?,
+  val quickAddSeconds: Int
 )
 
+@Immutable
+private data class IntervalTimelineSection(
+  val key: String,
+  val title: String,
+  val durationSeconds: Int,
+  val accentColorHex: Long,
+  val phase: IntervalPhase,
+  val setNumber: Int,
+  val stepIndex: Int,
+  val detailLabel: String,
+  val showAudioIcon: Boolean,
+  val hasAudio: Boolean,
+  val isMultiStep: Boolean
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun IntervalScreen(
   viewModel: ChronoViewModel,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  standbyTopPadding: Dp = 0.dp,
+  standbyBottomPadding: Dp = 0.dp
 ) {
   val metaFlow = remember(viewModel) {
     viewModel.intervalState
@@ -139,6 +166,7 @@ fun IntervalScreen(
           currentSet = s.currentSet,
           currentStepIndex = s.currentStepIndex,
           isRunning = s.isRunning,
+          hasStarted = s.hasStarted,
           isCompletionRinging = s.isCompletionRinging
         )
       }
@@ -152,7 +180,8 @@ fun IntervalScreen(
           isWhiteNoisePlaying = s.isWhiteNoisePlaying,
           whiteNoiseProfile = s.whiteNoiseProfile,
           customAudioUri = s.customAudioUri,
-          customAudioName = s.customAudioName
+          customAudioName = s.customAudioName,
+          quickAddSeconds = s.quickAddSeconds
         )
       }
       .distinctUntilChanged()
@@ -166,6 +195,7 @@ fun IntervalScreen(
       currentSet = s.currentSet,
       currentStepIndex = s.currentStepIndex,
       isRunning = s.isRunning,
+      hasStarted = s.hasStarted,
       isCompletionRinging = s.isCompletionRinging
     )
   }
@@ -176,7 +206,8 @@ fun IntervalScreen(
       isWhiteNoisePlaying = s.isWhiteNoisePlaying,
       whiteNoiseProfile = s.whiteNoiseProfile,
       customAudioUri = s.customAudioUri,
-      customAudioName = s.customAudioName
+      customAudioName = s.customAudioName,
+      quickAddSeconds = s.quickAddSeconds
     )
   }
 
@@ -188,9 +219,14 @@ fun IntervalScreen(
   var editingPreset by remember { mutableStateOf<IntervalConfig?>(null) }
   var showWhiteNoiseSheet by remember { mutableStateOf(false) }
   var showStepSoundPicker by remember { mutableStateOf(false) }
+  var showEditQuickAddDialog by remember { mutableStateOf(false) }
 
   val config = meta.config
   val currentStep = config.steps.getOrNull(meta.currentStepIndex)
+  val isFocusMode = meta.hasStarted
+  val isRunning = meta.isRunning
+  val quickAddSec = audioMeta.quickAddSeconds
+  val quickAddLabel = remember(quickAddSec) { formatQuickAddButtonLabel(quickAddSec) }
 
   val colorScheme = MaterialTheme.colorScheme
   val targetPhaseColor = when {
@@ -243,196 +279,483 @@ fun IntervalScreen(
     }
   }
 
+  // Smoothly animate outer clearance so system bars hiding/showing never triggers a layout snap
+  val topPad by animateDpAsState(
+    targetValue = if (isFocusMode) 24.dp else standbyTopPadding + 8.dp,
+    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+    label = "interval_top_pad"
+  )
+  val bottomPad by animateDpAsState(
+    targetValue = if (isFocusMode) 24.dp else standbyBottomPadding + 8.dp,
+    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+    label = "interval_bottom_pad"
+  )
+
   val resetInteraction = remember { MutableInteractionSource() }
   val startPauseInteraction = remember { MutableInteractionSource() }
-  val secondaryActionInteraction = remember { MutableInteractionSource() }
+  val quickAddInteraction = remember { MutableInteractionSource() }
+  val skipChipInteraction = remember { MutableInteractionSource() }
 
-  val targetStartBg = if (meta.isRunning) colorScheme.error else targetPhaseColor
+  val targetStartBg = if (isFocusMode && isRunning) colorScheme.error else targetPhaseColor
   val startBtnBgColor by animateColorAsState(
     targetValue = targetStartBg,
-    animationSpec = tween(320, easing = FastOutSlowInEasing),
+    animationSpec = tween(350, easing = FastOutSlowInEasing),
     label = "interval_start_bg"
   )
   val startBtnContentColor by animateColorAsState(
     targetValue = contrastingContentColor(targetStartBg, colorScheme),
-    animationSpec = tween(320, easing = FastOutSlowInEasing),
+    animationSpec = tween(350, easing = FastOutSlowInEasing),
     label = "interval_start_content"
   )
+  val primaryButtonWidth by animateDpAsState(
+    targetValue = if (isFocusMode) 136.dp else 148.dp,
+    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+    label = "interval_primary_btn_width"
+  )
+  val actionRowGap by animateDpAsState(
+    targetValue = if (isFocusMode) 16.dp else 18.dp,
+    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+    label = "interval_action_row_gap"
+  )
+  val quickAddWidth by animateDpAsState(
+    targetValue = if (isFocusMode) 88.dp else 58.dp,
+    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+    label = "interval_quick_add_width"
+  )
+  val quickAddHeight by animateDpAsState(
+    targetValue = if (isFocusMode) 60.dp else 58.dp,
+    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+    label = "interval_quick_add_height"
+  )
+  val quickAddBorderAlpha by animateFloatAsState(
+    targetValue = if (isFocusMode) 0f else 0.55f,
+    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+    label = "interval_quick_add_border_alpha"
+  )
+
+  val canSkip = (config.isMultiStep && (config.steps.size > 1 || config.repeatCount > 1)) ||
+    (!config.isMultiStep && meta.phase != IntervalPhase.READY && meta.phase != IntervalPhase.FINISHED)
+
+  val timelineSections = remember(config) {
+    if (config.isMultiStep && config.steps.isNotEmpty()) {
+      val totalCycles = config.repeatCount.coerceAtLeast(1)
+      buildList {
+        for (cycle in 1..totalCycles) {
+          config.steps.forEachIndexed { idx, step ->
+            val stepSoundBadge = if (step.backgroundSound == NoiseProfile.CUSTOM_AUDIO && !step.customAudioName.isNullOrBlank()) {
+              step.customAudioName
+            } else {
+              step.backgroundSound?.shortLabel ?: "Silent"
+            }
+            val detail = if (totalCycles > 1) "C$cycle • $stepSoundBadge" else stepSoundBadge
+            add(
+              IntervalTimelineSection(
+                key = "c${cycle}_s${idx}_${step.id}",
+                title = step.name,
+                durationSeconds = step.durationSeconds,
+                accentColorHex = step.colorHex,
+                phase = IntervalPhase.WORK,
+                setNumber = cycle,
+                stepIndex = idx,
+                detailLabel = detail,
+                showAudioIcon = true,
+                hasAudio = step.backgroundSound != null,
+                isMultiStep = true
+              )
+            )
+          }
+        }
+      }
+    } else {
+      val totalSets = config.sets.coerceAtLeast(1)
+      buildList {
+        if (config.warmupSec > 0) {
+          add(
+            IntervalTimelineSection(
+              key = "std_prepare",
+              title = "Get Ready",
+              durationSeconds = config.warmupSec,
+              accentColorHex = 0xFFFF9100L,
+              phase = IntervalPhase.PREPARE,
+              setNumber = 1,
+              stepIndex = 0,
+              detailLabel = "Warm-up",
+              showAudioIcon = false,
+              hasAudio = false,
+              isMultiStep = false
+            )
+          )
+        }
+        for (setNum in 1..totalSets) {
+          add(
+            IntervalTimelineSection(
+              key = "std_work_$setNum",
+              title = "Study $setNum",
+              durationSeconds = config.workSec,
+              accentColorHex = 0xFF00E676L,
+              phase = IntervalPhase.WORK,
+              setNumber = setNum,
+              stepIndex = 0,
+              detailLabel = "Focus",
+              showAudioIcon = false,
+              hasAudio = true,
+              isMultiStep = false
+            )
+          )
+          if (setNum < totalSets && config.restSec > 0) {
+            add(
+              IntervalTimelineSection(
+                key = "std_rest_$setNum",
+                title = "Break $setNum",
+                durationSeconds = config.restSec,
+                accentColorHex = 0xFF00E5FFL,
+                phase = IntervalPhase.REST,
+                setNumber = setNum,
+                stepIndex = 0,
+                detailLabel = "Break",
+                showAudioIcon = false,
+                hasAudio = false,
+                isMultiStep = false
+              )
+            )
+          }
+        }
+      }
+    }
+  }
+
+  val activeSectionIndex = remember(timelineSections, config, meta.phase, meta.currentSet, meta.currentStepIndex) {
+    when {
+      timelineSections.isEmpty() || meta.phase == IntervalPhase.FINISHED -> -1
+      config.isMultiStep -> {
+        val stepCount = config.steps.size.coerceAtLeast(1)
+        ((meta.currentSet - 1).coerceAtLeast(0) * stepCount + meta.currentStepIndex)
+          .coerceIn(0, timelineSections.lastIndex)
+      }
+      meta.phase == IntervalPhase.READY -> 0
+      else -> {
+        timelineSections.indexOfFirst {
+          it.phase == meta.phase && it.setNumber == meta.currentSet
+        }.let { if (it >= 0) it else 0 }
+      }
+    }
+  }
 
   val timelineListState = rememberLazyListState()
-  LaunchedEffect(meta.currentStepIndex, config.id) {
-    if (config.isMultiStep && meta.currentStepIndex in config.steps.indices) {
-      timelineListState.animateScrollToItem(meta.currentStepIndex)
+  LaunchedEffect(activeSectionIndex, config.id) {
+    if (activeSectionIndex in timelineSections.indices) {
+      timelineListState.animateScrollToItem(activeSectionIndex)
     }
   }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompactHeight = maxHeight < 580.dp
-    val dialSize = when {
-      isCompactHeight && config.isMultiStep -> 176.dp
+    val hasTimeline = timelineSections.isNotEmpty()
+    val dialStandbySize = when {
+      isCompactHeight && hasTimeline -> 176.dp
       isCompactHeight -> 196.dp
-      config.isMultiStep -> 218.dp
+      hasTimeline -> 218.dp
       else -> 244.dp
     }
+    val dialFocusSize = when {
+      isCompactHeight && hasTimeline -> 192.dp
+      isCompactHeight -> 220.dp
+      hasTimeline -> 246.dp
+      else -> 276.dp
+    }
+    val dialHeightDp by animateDpAsState(
+      targetValue = if (isFocusMode) dialFocusSize else dialStandbySize,
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "interval_dial_height"
+    )
+    val dialMorphScaleState = animateFloatAsState(
+      targetValue = if (isFocusMode) 1f else (dialStandbySize.value / dialFocusSize.value),
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "interval_dial_morph_scale"
+    )
+
     val vGapSmall = if (isCompactHeight) 8.dp else 12.dp
-    val vGapDial = if (isCompactHeight) 10.dp else 14.dp
-    val vGapControls = if (isCompactHeight) 12.dp else 18.dp
+    val vGapDial by animateDpAsState(
+      targetValue = when {
+        isCompactHeight -> 10.dp
+        isFocusMode -> 22.dp
+        else -> 14.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_dial_gap"
+    )
+    val vGapControls by animateDpAsState(
+      targetValue = when {
+        isCompactHeight -> 14.dp
+        isFocusMode -> 32.dp
+        else -> 18.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_controls_gap"
+    )
 
     Column(
       modifier = Modifier
         .fillMaxSize()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 8.dp),
+        .padding(start = 20.dp, end = 20.dp, top = topPad, bottom = bottomPad),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = if (isCompactHeight) Arrangement.Top else Arrangement.Center
+      verticalArrangement = if (isCompactHeight && !isFocusMode) Arrangement.Top else Arrangement.Center
     ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.Center
+      // 1. Standby-only Preset Options (removed smoothly when timer starts)
+      AnimatedVisibility(
+        visible = !isFocusMode,
+        enter = fadeIn(tween(durationMillis = 300, delayMillis = 50, easing = FastOutSlowInEasing)) +
+          expandVertically(
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Bottom
+          ),
+        exit = fadeOut(tween(durationMillis = 190, easing = FastOutSlowInEasing)) +
+          shrinkVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Bottom
+          )
       ) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          PresetDefaults.defaultIntervalConfigs.forEach { defaultConfig ->
-            val isSelected = config.id == defaultConfig.id
-            val chipInteraction = remember(defaultConfig.id) { MutableInteractionSource() }
-            FilterChip(
-              selected = isSelected,
-              onClick = { viewModel.selectIntervalConfig(defaultConfig) },
-              interactionSource = chipInteraction,
-              label = {
-                Text(
-                  text = defaultConfig.name.substringBefore(" ("),
-                  fontSize = 12.sp,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                )
-              },
-              shape = RoundedCornerShape(16.dp),
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-              ),
-              modifier = Modifier.fluidPressScale(chipInteraction)
-            )
-          }
-
-          customIntervalPresets.forEach { preset ->
-            val isSelected = config.id == preset.id
-            val chipInteraction = remember(preset.id) { MutableInteractionSource() }
-            FilterChip(
-              selected = isSelected,
-              onClick = { viewModel.selectIntervalConfig(preset) },
-              interactionSource = chipInteraction,
-              label = {
-                Text(
-                  text = preset.name,
-                  fontSize = 12.sp,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-              },
-              shape = RoundedCornerShape(16.dp),
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-              ),
-              modifier = Modifier
-                .fluidPressScale(chipInteraction)
-                .testTag("interval_custom_preset_chip_${preset.id}")
-            )
-          }
-
-          val addChipInteraction = remember { MutableInteractionSource() }
-          FilterChip(
-            selected = false,
-            onClick = {
-              editingPreset = null
-              showPresetEditor = true
-            },
-            interactionSource = addChipInteraction,
-            label = {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                  imageVector = Icons.Default.Add,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                  text = "Custom",
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.primary
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.Center
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              PresetDefaults.defaultIntervalConfigs.forEach { defaultConfig ->
+                val isSelected = config.id == defaultConfig.id
+                val chipInteraction = remember(defaultConfig.id) { MutableInteractionSource() }
+                FilterChip(
+                  selected = isSelected,
+                  onClick = { viewModel.selectIntervalConfig(defaultConfig) },
+                  interactionSource = chipInteraction,
+                  label = {
+                    Text(
+                      text = defaultConfig.name.substringBefore(" ("),
+                      fontSize = 12.sp,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                  },
+                  shape = RoundedCornerShape(16.dp),
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                  ),
+                  modifier = Modifier.fluidPressScale(chipInteraction)
                 )
               }
-            },
-            shape = RoundedCornerShape(16.dp),
-            border = FilterChipDefaults.filterChipBorder(
-              enabled = true,
-              selected = false,
-              borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            ),
-            modifier = Modifier
-              .fluidPressScale(addChipInteraction)
-              .testTag("interval_add_preset_chip")
-          )
+
+              customIntervalPresets.forEach { preset ->
+                val isSelected = config.id == preset.id
+                val chipInteraction = remember(preset.id) { MutableInteractionSource() }
+                FilterChip(
+                  selected = isSelected,
+                  onClick = { viewModel.selectIntervalConfig(preset) },
+                  interactionSource = chipInteraction,
+                  label = {
+                    Text(
+                      text = preset.name,
+                      fontSize = 12.sp,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  },
+                  shape = RoundedCornerShape(16.dp),
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                  ),
+                  modifier = Modifier
+                    .fluidPressScale(chipInteraction)
+                    .testTag("interval_custom_preset_chip_${preset.id}")
+                )
+              }
+
+              val addChipInteraction = remember { MutableInteractionSource() }
+              FilterChip(
+                selected = false,
+                onClick = {
+                  editingPreset = null
+                  showPresetEditor = true
+                },
+                interactionSource = addChipInteraction,
+                label = {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                      imageVector = Icons.Default.Add,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                      text = "Custom",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.primary
+                    )
+                  }
+                },
+                shape = RoundedCornerShape(16.dp),
+                border = FilterChipDefaults.filterChipBorder(
+                  enabled = true,
+                  selected = false,
+                  borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                  .fluidPressScale(addChipInteraction)
+                  .testTag("interval_add_preset_chip")
+              )
+            }
+          }
+
+          AnimatedVisibility(
+            visible = config.isCustom && config.isMultiStep,
+            enter = fadeIn(tween(240)) + expandVertically(),
+            exit = fadeOut(tween(180)) + shrinkVertically()
+          ) {
+            Column {
+              Spacer(modifier = Modifier.height(8.dp))
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = config.name,
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                      text = "${config.steps.size} intervals • ${TimeFormatter.formatDurationSummary(config.totalDurationSeconds.toLong())}" +
+                        if (config.repeatCount > 1) " • ${config.repeatCount}x cycles" else "",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      fontFamily = RobotoMonoFontFamily
+                    )
+                  }
+
+                  IconButton(
+                    onClick = {
+                      editingPreset = config
+                      showPresetEditor = true
+                    },
+                    modifier = Modifier.testTag("interval_edit_preset_btn")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Edit,
+                      contentDescription = "Edit Custom Preset",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(vGapSmall))
         }
       }
 
-      AnimatedVisibility(
-        visible = config.isCustom && config.isMultiStep,
-        enter = fadeIn(tween(240)) + expandVertically(),
-        exit = fadeOut(tween(180)) + shrinkVertically()
+      // 2. Step & Phase Options Row (kept visible in focus mode)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .animateContentSize(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Column {
-          Spacer(modifier = Modifier.height(8.dp))
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-            modifier = Modifier.fillMaxWidth()
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = phaseColor.copy(alpha = 0.12f),
+          border = BorderStroke(1.dp, phaseColor.copy(alpha = 0.6f))
+        ) {
+          Row(
+            modifier = Modifier
+              .padding(horizontal = 14.dp, vertical = 5.dp)
+              .animateContentSize(
+                animationSpec = spring(
+                  dampingRatio = Spring.DampingRatioMediumBouncy,
+                  stiffness = Spring.StiffnessMediumLow
+                )
+              ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Row(
+            Box(
               modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = config.name,
-                  style = MaterialTheme.typography.bodyMedium,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                  text = "${config.steps.size} intervals • ${TimeFormatter.formatDurationSummary(config.totalDurationSeconds.toLong())}" +
-                    if (config.repeatCount > 1) " • ${config.repeatCount}x cycles" else "",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  fontFamily = RobotoMonoFontFamily
-                )
-              }
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(phaseColor)
+            )
+            FluidAnimatedValue(targetState = phaseBadgeText) { text ->
+              Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = phaseColor,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+          }
+        }
 
-              IconButton(
-                onClick = {
-                  editingPreset = config
-                  showPresetEditor = true
-                },
-                modifier = Modifier.testTag("interval_edit_preset_btn")
+        AnimatedVisibility(
+          visible = canSkip,
+          enter = fadeIn(tween(220)) + expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+          exit = fadeOut(tween(160)) + shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+              modifier = Modifier
+                .fluidPressScale(skipChipInteraction)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(
+                  interactionSource = skipChipInteraction,
+                  indication = LocalIndication.current
+                ) { viewModel.skipToNextIntervalStep() }
+                .testTag("interval_skip_btn")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
               ) {
                 Icon(
-                  imageVector = Icons.Default.Edit,
-                  contentDescription = "Edit Custom Preset",
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(18.dp)
+                  imageVector = Icons.Default.SkipNext,
+                  contentDescription = "Next Step",
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(15.dp)
+                )
+                Text(
+                  text = "Next",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface
                 )
               }
             }
@@ -440,47 +763,9 @@ fun IntervalScreen(
         }
       }
 
-      Spacer(modifier = Modifier.height(vGapSmall))
-
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = phaseColor.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, phaseColor.copy(alpha = 0.6f))
-      ) {
-        Row(
-          modifier = Modifier
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            .animateContentSize(
-              animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow
-              )
-            ),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          Box(
-            modifier = Modifier
-              .size(8.dp)
-              .clip(CircleShape)
-              .background(phaseColor)
-          )
-          FluidAnimatedValue(targetState = phaseBadgeText) { text ->
-            Text(
-              text = text,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Bold,
-              color = phaseColor,
-              letterSpacing = 0.5.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-          }
-        }
-      }
-
       Spacer(modifier = Modifier.height(8.dp))
 
+      // 3. Music Animation Pill (kept visible in focus mode)
       if (config.isMultiStep && currentStep != null) {
         val stepSound = currentStep.backgroundSound
         val stepCustomUri = currentStep.customAudioUri ?: audioMeta.customAudioUri
@@ -646,27 +931,45 @@ fun IntervalScreen(
 
       Spacer(modifier = Modifier.height(vGapDial))
 
-      IntervalDialContainer(
-        viewModel = viewModel,
-        isRunning = meta.isRunning,
-        phaseColor = phaseColor,
-        size = dialSize,
-        statusLabel = dialStatusLabel
-      )
+      // 4. Persistent Morphing Time Animation Dial
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(dialHeightDp)
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .requiredSize(dialFocusSize)
+            .graphicsLayer {
+              val s = dialMorphScaleState.value
+              scaleX = s
+              scaleY = s
+            }
+        ) {
+          IntervalDialContainer(
+            viewModel = viewModel,
+            isRunning = isRunning,
+            phaseColor = phaseColor,
+            size = dialFocusSize,
+            statusLabel = dialStatusLabel
+          )
+        }
+      }
 
-      if (config.isMultiStep && config.steps.isNotEmpty()) {
+      // 5. All Available Steps / Intervals Timeline (kept visible in standby, running, and paused so user can skip to any section)
+      if (timelineSections.isNotEmpty()) {
         Spacer(modifier = Modifier.height(vGapDial))
         LazyRow(
           state = timelineListState,
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          itemsIndexed(config.steps, key = { idx, step -> "${step.id}_$idx" }) { idx, step ->
-            val isActive = idx == meta.currentStepIndex && meta.phase != IntervalPhase.FINISHED
+          itemsIndexed(timelineSections, key = { _, section -> section.key }) { idx, section ->
+            val isActive = idx == activeSectionIndex && meta.phase != IntervalPhase.FINISHED
             val isCompleted = meta.phase == IntervalPhase.FINISHED ||
-              (meta.phase != IntervalPhase.READY && idx < meta.currentStepIndex)
-            val stepColor = resolveThemeAccentColor(step.colorHex, colorScheme)
-            val stepInteraction = remember(step.id, idx) { MutableInteractionSource() }
+              (meta.phase != IntervalPhase.READY && activeSectionIndex >= 0 && idx < activeSectionIndex)
+            val sectionColor = resolveThemeAccentColor(section.accentColorHex, colorScheme)
+            val stepInteraction = remember(section.key) { MutableInteractionSource() }
             val stepScaleState = animateFloatAsState(
               targetValue = if (isActive) 1.03f else 1f,
               animationSpec = spring(
@@ -676,7 +979,7 @@ fun IntervalScreen(
               label = "step_scale_$idx"
             )
             val stepBg by animateColorAsState(
-              targetValue = if (isActive) stepColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+              targetValue = if (isActive) sectionColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
               animationSpec = tween(280),
               label = "step_bg_$idx"
             )
@@ -686,7 +989,7 @@ fun IntervalScreen(
               color = stepBg,
               border = BorderStroke(
                 width = if (isActive) 1.5.dp else 1.dp,
-                color = if (isActive) stepColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                color = if (isActive) sectionColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
               ),
               modifier = Modifier
                 .widthIn(min = 116.dp, max = 160.dp)
@@ -700,7 +1003,13 @@ fun IntervalScreen(
                 .clickable(
                   interactionSource = stepInteraction,
                   indication = LocalIndication.current
-                ) { viewModel.jumpToIntervalStep(idx) }
+                ) {
+                  if (section.isMultiStep) {
+                    viewModel.jumpToIntervalStep(section.stepIndex, section.setNumber)
+                  } else {
+                    viewModel.jumpToStandardIntervalPhase(section.phase, section.setNumber)
+                  }
+                }
                 .testTag("interval_timeline_step_$idx")
             ) {
               Column(
@@ -723,14 +1032,14 @@ fun IntervalScreen(
                       modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(stepColor)
+                        .background(sectionColor)
                     )
                   }
                   Text(
-                    text = step.name,
+                    text = section.title,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (isActive) stepColor else MaterialTheme.colorScheme.onSurface,
+                    color = if (isActive) sectionColor else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                   )
@@ -741,7 +1050,7 @@ fun IntervalScreen(
                   horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                   Text(
-                    text = TimeFormatter.formatDurationSummary(step.durationSeconds.toLong()),
+                    text = TimeFormatter.formatDurationSummary(section.durationSeconds.toLong()),
                     fontFamily = RobotoMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -752,19 +1061,16 @@ fun IntervalScreen(
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.outline
                   )
-                  Icon(
-                    imageVector = if (step.backgroundSound != null) Icons.Default.Headphones else Icons.AutoMirrored.Filled.VolumeOff,
-                    contentDescription = null,
-                    tint = if (step.backgroundSound != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(11.dp)
-                  )
-                  val stepSoundBadge = if (step.backgroundSound == NoiseProfile.CUSTOM_AUDIO && !step.customAudioName.isNullOrBlank()) {
-                    step.customAudioName
-                  } else {
-                    step.backgroundSound?.shortLabel ?: "Silent"
+                  if (section.showAudioIcon) {
+                    Icon(
+                      imageVector = if (section.hasAudio) Icons.Default.Headphones else Icons.AutoMirrored.Filled.VolumeOff,
+                      contentDescription = null,
+                      tint = if (section.hasAudio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(11.dp)
+                    )
                   }
                   Text(
-                    text = stepSoundBadge,
+                    text = section.detailLabel,
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -779,34 +1085,53 @@ fun IntervalScreen(
 
       Spacer(modifier = Modifier.height(vGapControls))
 
+      // 6. Unified Morphing Action Controls Row ([RESET (only when paused)] [START/PAUSE/RESUME] [+5m])
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        FilledTonalButton(
-          onClick = { viewModel.resetInterval() },
-          interactionSource = resetInteraction,
-          shape = CircleShape,
-          modifier = Modifier
-            .size(58.dp)
-            .fluidPressScale(resetInteraction)
-            .testTag("interval_reset_btn"),
-          contentPadding = PaddingValues(0.dp)
+        AnimatedVisibility(
+          visible = isFocusMode && !isRunning,
+          enter = fadeIn(tween(260)) +
+            expandHorizontally(
+              animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+              expandFrom = Alignment.End
+            ) +
+            scaleIn(initialScale = 0.85f),
+          exit = fadeOut(tween(180)) +
+            shrinkHorizontally(
+              animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+              shrinkTowards = Alignment.End
+            ) +
+            scaleOut(targetScale = 0.85f)
         ) {
-          Icon(
-            imageVector = Icons.Default.Refresh,
-            contentDescription = "Reset Interval",
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp)
-          )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(
+              onClick = { viewModel.resetInterval() },
+              interactionSource = resetInteraction,
+              shape = RoundedCornerShape(32.dp),
+              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+              modifier = Modifier
+                .height(60.dp)
+                .fluidPressScale(resetInteraction)
+                .testTag("interval_reset_btn")
+            ) {
+              Text(
+                text = "RESET",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                softWrap = false,
+                maxLines = 1
+              )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+          }
         }
-
-        Spacer(modifier = Modifier.width(18.dp))
 
         Button(
           onClick = {
-            if (meta.isRunning) viewModel.pauseInterval() else viewModel.startInterval()
+            if (isFocusMode && isRunning) viewModel.pauseInterval() else viewModel.startInterval()
           },
           interactionSource = startPauseInteraction,
           colors = ButtonDefaults.buttonColors(
@@ -816,28 +1141,41 @@ fun IntervalScreen(
           shape = RoundedCornerShape(32.dp),
           modifier = Modifier
             .height(60.dp)
-            .width(140.dp)
-            .fluidPulseHalo(color = startBtnBgColor, isActive = meta.isRunning)
+            .width(primaryButtonWidth)
+            .fluidPulseHalo(color = startBtnBgColor, isActive = !isFocusMode || isRunning)
             .fluidPressScale(startPauseInteraction)
             .testTag("interval_start_pause_btn")
         ) {
           val buttonLabel = when {
-            meta.isRunning -> "PAUSE"
-            meta.phase != IntervalPhase.READY && meta.phase != IntervalPhase.FINISHED -> "RESUME"
-            else -> "START"
+            !isFocusMode -> "START"
+            isRunning -> "PAUSE"
+            else -> "RESUME"
           }
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-              imageVector = if (meta.isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-              contentDescription = buttonLabel,
-              modifier = Modifier.size(26.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            AnimatedVisibility(
+              visible = !isFocusMode,
+              enter = fadeIn(tween(220)) +
+                expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+              exit = fadeOut(tween(150)) +
+                shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Default.PlayArrow,
+                  contentDescription = "Start",
+                  modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+            }
             FluidAnimatedValue(targetState = buttonLabel) { labelText ->
               Text(
                 text = labelText,
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 softWrap = false,
                 maxLines = 1
               )
@@ -845,48 +1183,79 @@ fun IntervalScreen(
           }
         }
 
-        Spacer(modifier = Modifier.width(18.dp))
+        Spacer(modifier = Modifier.width(actionRowGap))
 
-        val canSkip = (config.isMultiStep && (config.steps.size > 1 || config.repeatCount > 1)) ||
-          (!config.isMultiStep && meta.phase != IntervalPhase.READY && meta.phase != IntervalPhase.FINISHED)
-        if (canSkip) {
-          FilledTonalButton(
-            onClick = { viewModel.skipToNextIntervalStep() },
-            interactionSource = secondaryActionInteraction,
-            shape = CircleShape,
-            modifier = Modifier
-              .size(58.dp)
-              .fluidPressScale(secondaryActionInteraction)
-              .testTag("interval_skip_btn"),
-            contentPadding = PaddingValues(0.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Default.SkipNext,
-              contentDescription = "Next Interval",
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(24.dp)
+        Surface(
+          shape = RoundedCornerShape(32.dp),
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+          border = if (quickAddBorderAlpha > 0.01f) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = quickAddBorderAlpha))
+          } else {
+            null
+          },
+          modifier = Modifier
+            .width(quickAddWidth)
+            .height(quickAddHeight)
+            .fluidPressScale(quickAddInteraction, pressedScale = 0.90f)
+            .clip(RoundedCornerShape(32.dp))
+            .combinedClickable(
+              interactionSource = quickAddInteraction,
+              indication = LocalIndication.current,
+              onClick = {
+                if (isFocusMode) {
+                  viewModel.addTimeToInterval(quickAddSec.toLong())
+                } else {
+                  showEditQuickAddDialog = true
+                }
+              },
+              onLongClick = {
+                if (!isFocusMode) showEditQuickAddDialog = true
+              }
             )
-          }
-        } else {
-          FilledTonalButton(
-            onClick = {
-              editingPreset = meta.config
-              showPresetEditor = true
-            },
-            interactionSource = secondaryActionInteraction,
-            shape = CircleShape,
+            .testTag("interval_quick_add_btn")
+        ) {
+          Column(
             modifier = Modifier
-              .size(58.dp)
-              .fluidPressScale(secondaryActionInteraction)
-              .testTag("interval_custom_btn"),
-            contentPadding = PaddingValues(0.dp)
+              .fillMaxSize()
+              .padding(horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
           ) {
-            Icon(
-              imageVector = Icons.Default.Tune,
-              contentDescription = "Customize Interval Preset",
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(22.dp)
+            val displayQuickText = if (isFocusMode) quickAddLabel.replace("\n", " ") else quickAddLabel
+            val isMultiLineStandby = !isFocusMode && quickAddLabel.contains("\n")
+            Text(
+              text = displayQuickText,
+              fontFamily = RobotoMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = when {
+                isFocusMode -> 15.sp
+                isMultiLineStandby -> 11.sp
+                else -> 14.sp
+              },
+              lineHeight = if (isMultiLineStandby) 13.sp else 16.sp,
+              textAlign = TextAlign.Center,
+              maxLines = if (isMultiLineStandby) 2 else 1,
+              softWrap = isMultiLineStandby,
+              color = if (isFocusMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
             )
+            AnimatedVisibility(
+              visible = !isFocusMode,
+              enter = fadeIn(tween(220)) +
+                expandVertically(tween(240, easing = FastOutSlowInEasing)),
+              exit = fadeOut(tween(150)) +
+                shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Icon(
+                  imageVector = Icons.Default.Edit,
+                  contentDescription = "Customize quick-add time",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(11.dp)
+                )
+              }
+            }
           }
         }
       }
@@ -950,6 +1319,17 @@ fun IntervalScreen(
     WhiteNoiseSheet(
       viewModel = viewModel,
       onDismiss = { showWhiteNoiseSheet = false }
+    )
+  }
+
+  if (showEditQuickAddDialog) {
+    EditQuickAddDialog(
+      initialTotalSeconds = audioMeta.quickAddSeconds,
+      onDismiss = { showEditQuickAddDialog = false },
+      onConfirm = { mins, secs ->
+        viewModel.setQuickAddIncrement(mins, secs)
+        showEditQuickAddDialog = false
+      }
     )
   }
 

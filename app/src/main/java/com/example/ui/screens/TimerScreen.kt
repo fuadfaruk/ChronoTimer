@@ -991,7 +991,7 @@ private fun ActiveTimersSwitcherRow(
   }
 }
 
-private fun formatQuickAddButtonLabel(totalSeconds: Int): String {
+internal fun formatQuickAddButtonLabel(totalSeconds: Int): String {
   val mins = totalSeconds / 60
   val secs = totalSeconds % 60
   return when {

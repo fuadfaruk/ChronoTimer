@@ -263,7 +263,8 @@ class MainActivity : ComponentActivity() {
                       )
                       AppTab.INTERVAL -> IntervalScreen(
                         viewModel = viewModel,
-                        modifier = Modifier.padding(top = topBarPaddingDp, bottom = bottomBarPaddingDp)
+                        standbyTopPadding = topBarPaddingDp,
+                        standbyBottomPadding = bottomBarPaddingDp
                       )
                       AppTab.PRESETS -> PresetsScreen(
                         viewModel = viewModel,
