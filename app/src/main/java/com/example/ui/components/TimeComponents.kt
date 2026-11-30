@@ -105,14 +105,24 @@ fun StopwatchAnalogDigitalDial(
     ),
     label = "pulse_alpha"
   )
+  val twoPi = (2.0 * PI).toFloat()
   val blobPhaseState = infiniteTransition.animateFloat(
     initialValue = 0f,
-    targetValue = (2.0 * PI).toFloat(),
+    targetValue = twoPi,
     animationSpec = infiniteRepeatable(
       animation = tween(6500, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
     label = "stopwatch_blob_phase"
+  )
+  val secondaryBlobPhaseState = infiniteTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = twoPi,
+    animationSpec = infiniteRepeatable(
+      animation = tween(9500, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "stopwatch_secondary_blob_phase"
   )
 
   val runningWeightState = animateFloatAsState(
@@ -161,6 +171,7 @@ fun StopwatchAnalogDigitalDial(
       val baseRadius = this.size.minDimension / 2f
       val runningWeight = runningWeightState.value
       val blobPhase = blobPhaseState.value
+      val secondaryBlobPhase = secondaryBlobPhaseState.value
       val auraBoost = 0.88f + 0.14f * runningWeight
 
       if (cache.outerHaloBrush == null ||
@@ -200,6 +211,7 @@ fun StopwatchAnalogDigitalDial(
         center = Offset.Zero,
         baseRadius = baseRadius * 0.96f * auraBoost,
         phase = blobPhase,
+        secondaryPhase = secondaryBlobPhase,
         pointCount = 12,
         wobbleAmplitude = 0.055f + 0.03f * runningWeight,
         harmonicA = 3,
@@ -232,6 +244,7 @@ fun StopwatchAnalogDigitalDial(
         val radius = minOf(w, h) / 2f - 14.dp.toPx()
         val runningWeight = runningWeightState.value
         val blobPhase = blobPhaseState.value
+        val secondaryBlobPhase = secondaryBlobPhaseState.value
         val pulseAlpha = pulseAlphaState.value
 
         if (cache.bgRadialBrush == null ||
@@ -260,7 +273,8 @@ fun StopwatchAnalogDigitalDial(
           createOrganicBlobPath(
             center = Offset.Zero,
             baseRadius = radius * 0.72f,
-            phase = -blobPhase * 1.3f,
+            phase = -secondaryBlobPhase,
+            secondaryPhase = blobPhase,
             pointCount = 10,
             wobbleAmplitude = 0.09f,
             harmonicA = 2,
@@ -482,23 +496,42 @@ fun CircularProgressTimerArc(
   )
 
   val infiniteTransition = rememberInfiniteTransition(label = "timer_fluid_anim")
+  val twoPi = (2.0 * PI).toFloat()
   val blobPhaseState = infiniteTransition.animateFloat(
     initialValue = 0f,
-    targetValue = (2.0 * PI).toFloat(),
+    targetValue = twoPi,
     animationSpec = infiniteRepeatable(
       animation = tween(durationMillis = 7000, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
     label = "timer_blob_phase"
   )
+  val secondaryBlobPhaseState = infiniteTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = twoPi,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 11000, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "timer_secondary_blob_phase"
+  )
   val wavePhaseState = infiniteTransition.animateFloat(
     initialValue = 0f,
-    targetValue = (2.0 * PI).toFloat(),
+    targetValue = twoPi,
     animationSpec = infiniteRepeatable(
       animation = tween(durationMillis = 2800, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
     label = "timer_wave_phase"
+  )
+  val secondaryWavePhaseState = infiniteTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = twoPi,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 4300, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "timer_secondary_wave_phase"
   )
   val pulseScaleState = infiniteTransition.animateFloat(
     initialValue = 0.96f,
@@ -533,7 +566,8 @@ fun CircularProgressTimerArc(
       val runningWeight = runningWeightState.value
       val animatedColor = animatedColorState.value
       val blobPhase = blobPhaseState.value
-      val breath = if (isRunning) pulseScaleState.value else 1f
+      val secondaryBlobPhase = secondaryBlobPhaseState.value
+      val breath = 1f + (pulseScaleState.value - 1f) * runningWeight
 
       if (cache.outerBlobBrush == null || cache.lastOuterSize != baseRadius || cache.lastColor != animatedColor) {
         cache.lastOuterSize = baseRadius
@@ -565,6 +599,7 @@ fun CircularProgressTimerArc(
         center = Offset.Zero,
         baseRadius = baseRadius * 0.95f * breath,
         phase = blobPhase,
+        secondaryPhase = secondaryBlobPhase,
         pointCount = 10,
         wobbleAmplitude = 0.055f + 0.035f * runningWeight,
         harmonicA = 2,
@@ -584,7 +619,8 @@ fun CircularProgressTimerArc(
       createOrganicBlobPath(
         center = Offset(centerX, centerY),
         baseRadius = baseRadius * 0.91f,
-        phase = -blobPhase * 1.25f + 1.1f,
+        phase = -secondaryBlobPhase + 1.1f,
+        secondaryPhase = blobPhase,
         pointCount = 12,
         wobbleAmplitude = 0.045f + 0.03f * runningWeight,
         harmonicA = 3,
@@ -643,6 +679,7 @@ fun CircularProgressTimerArc(
         val animatedColor = animatedColorState.value
         val runningWeight = runningWeightState.value
         val wavePhase = wavePhaseState.value
+        val secondaryWavePhase = secondaryWavePhaseState.value
         val pulseScale = pulseScaleState.value
 
         // Rebuild inner clip path only when size changes
@@ -671,6 +708,7 @@ fun CircularProgressTimerArc(
               fillFraction = animatedProgress,
               wavePhase = wavePhase,
               waveAmplitude = waveAmp,
+              secondaryWavePhase = secondaryWavePhase,
               path = cache.wavePath1
             )
             cache.waveBrush?.let { wb ->
@@ -685,8 +723,9 @@ fun CircularProgressTimerArc(
               width = w,
               height = h,
               fillFraction = (animatedProgress - 0.02f).coerceAtLeast(0f),
-              wavePhase = -wavePhase * 1.3f + 1.5f,
+              wavePhase = -secondaryWavePhase + 1.5f,
               waveAmplitude = waveAmp * 0.8f,
+              secondaryWavePhase = wavePhase,
               path = cache.wavePath2
             )
             drawPath(
@@ -737,9 +776,10 @@ fun CircularProgressTimerArc(
             val tipY = center.y + (radius * sin(tipAngleRad)).toFloat()
             val tipCenter = Offset(tipX, tipY)
 
+            val tipPulse = 1f + (pulseScale - 1f) * runningWeight
             drawCircle(
               color = animatedColor.copy(alpha = 0.35f),
-              radius = 9.dp.toPx() * (if (isRunning) pulseScale else 1f),
+              radius = 9.dp.toPx() * tipPulse,
               center = tipCenter
             )
             drawCircle(

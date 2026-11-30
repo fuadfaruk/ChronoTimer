@@ -58,6 +58,7 @@ fun createOrganicBlobPath(
   center: Offset,
   baseRadius: Float,
   phase: Float,
+  secondaryPhase: Float = phase * 2f,
   pointCount: Int = 10,
   wobbleAmplitude: Float = 0.12f,
   harmonicA: Int = 2,
@@ -74,14 +75,13 @@ fun createOrganicBlobPath(
 
   val twoPi = (2.0 * PI).toFloat()
   val invCount = 1f / pointCount.toFloat()
-  val phaseB = phase * 1.35f
   val cx = center.x
   val cy = center.y
 
   for (i in 0 until pointCount) {
     val angle = (i * invCount) * twoPi
     val wave1 = sin(angle * harmonicA + phase)
-    val wave2 = cos(angle * harmonicB - phaseB) * 0.6f
+    val wave2 = cos(angle * harmonicB - secondaryPhase) * 0.6f
     val r = baseRadius * (1f + wobbleAmplitude * (wave1 + wave2) * 0.65f)
     xs[i] = cx + r * cos(angle)
     ys[i] = cy + r * sin(angle)
@@ -128,6 +128,7 @@ fun createLiquidWavePath(
   fillFraction: Float,
   wavePhase: Float,
   waveAmplitude: Float,
+  secondaryWavePhase: Float = wavePhase * 2f,
   path: Path = Path()
 ): Path {
   path.reset()
@@ -135,7 +136,7 @@ fun createLiquidWavePath(
   if (clamped <= 0.001f || width <= 0f || height <= 0f) return path
 
   val baseY = height * (1f - clamped)
-  val steps = 36
+  val steps = 48
   val dx = width / steps
 
   path.moveTo(0f, height)
@@ -143,13 +144,12 @@ fun createLiquidWavePath(
 
   val freq1 = (2.0 * PI * 1.4).toFloat()
   val freq2 = (2.0 * PI * 2.3).toFloat()
-  val secPhase = wavePhase * 1.4f
 
   for (i in 0..steps) {
     val x = i * dx
     val normX = x / width
     val primaryWave = sin(normX * freq1 + wavePhase)
-    val secondaryWave = cos(normX * freq2 - secPhase) * 0.45f
+    val secondaryWave = cos(normX * freq2 - secondaryWavePhase) * 0.45f
     val y = (baseY + (primaryWave + secondaryWave) * waveAmplitude).coerceIn(0f, height)
     path.lineTo(x, y)
   }
@@ -211,23 +211,42 @@ fun FluidBlobBackground(
   )
 
   val infiniteTransition = rememberInfiniteTransition(label = "fluid_bg_blobs")
-  val driftPhaseState = infiniteTransition.animateFloat(
+  val twoPi = (2.0 * PI).toFloat()
+  val driftPhaseAState = infiniteTransition.animateFloat(
     initialValue = 0f,
-    targetValue = (2.0 * PI).toFloat(),
+    targetValue = twoPi,
     animationSpec = infiniteRepeatable(
       animation = tween(durationMillis = 16000, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
-    label = "drift_phase"
+    label = "drift_phase_a"
   )
-  val morphPhaseState = infiniteTransition.animateFloat(
+  val driftPhaseBState = infiniteTransition.animateFloat(
     initialValue = 0f,
-    targetValue = (2.0 * PI).toFloat(),
+    targetValue = twoPi,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 23000, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "drift_phase_b"
+  )
+  val morphPhaseAState = infiniteTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = twoPi,
     animationSpec = infiniteRepeatable(
       animation = tween(durationMillis = 11000, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
-    label = "morph_phase"
+    label = "morph_phase_a"
+  )
+  val morphPhaseBState = infiniteTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = twoPi,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 17000, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "morph_phase_b"
   )
 
   val cache = remember { FluidBlobCache() }
@@ -240,8 +259,10 @@ fun FluidBlobBackground(
       if (w <= 0f || h <= 0f) return@Canvas
 
       val minDim = w.coerceAtMost(h)
-      val driftPhase = driftPhaseState.value
-      val morphPhase = morphPhaseState.value
+      val driftPhaseA = driftPhaseAState.value
+      val driftPhaseB = driftPhaseBState.value
+      val morphPhaseA = morphPhaseAState.value
+      val morphPhaseB = morphPhaseBState.value
       val activeIntensity = activeIntensityState.value
       val animatedPrimary = animatedPrimaryState.value
       val animatedSecondary = animatedSecondaryState.value
@@ -296,13 +317,14 @@ fun FluidBlobBackground(
       val globalAlpha = (baseAlpha * activeIntensity).coerceIn(0f, 1f)
 
       // Top-left floating primary blob
-      val c1x = w * (0.22f + 0.10f * cos(driftPhase))
-      val c1y = h * (0.20f + 0.08f * sin(driftPhase * 1.2f))
-      val s1 = (0.94f + 0.08f * sin(morphPhase)) * (0.9f + 0.12f * activeIntensity)
+      val c1x = w * (0.22f + 0.10f * cos(driftPhaseA))
+      val c1y = h * (0.20f + 0.08f * sin(driftPhaseB))
+      val s1 = (0.94f + 0.08f * sin(morphPhaseA)) * (0.9f + 0.12f * activeIntensity)
       createOrganicBlobPath(
         center = Offset.Zero,
         baseRadius = rBase1 * s1,
-        phase = morphPhase,
+        phase = morphPhaseA,
+        secondaryPhase = morphPhaseB,
         pointCount = 10,
         wobbleAmplitude = 0.16f,
         harmonicA = 2,
@@ -320,13 +342,14 @@ fun FluidBlobBackground(
       }
 
       // Bottom-right secondary blob
-      val c2x = w * (0.78f + 0.10f * sin(driftPhase + 1.8f))
-      val c2y = h * (0.76f + 0.09f * cos(driftPhase * 0.9f + 0.7f))
-      val s2 = (0.94f + 0.07f * cos(morphPhase + 1.2f)) * (0.9f + 0.12f * activeIntensity)
+      val c2x = w * (0.78f + 0.10f * sin(driftPhaseA + 1.8f))
+      val c2y = h * (0.76f + 0.09f * cos(-driftPhaseB + 0.7f))
+      val s2 = (0.94f + 0.07f * cos(morphPhaseB + 1.2f)) * (0.9f + 0.12f * activeIntensity)
       createOrganicBlobPath(
         center = Offset.Zero,
         baseRadius = rBase2 * s2,
-        phase = -morphPhase * 0.9f + 1.4f,
+        phase = -morphPhaseB + 1.4f,
+        secondaryPhase = morphPhaseA,
         pointCount = 10,
         wobbleAmplitude = 0.15f,
         harmonicA = 3,
@@ -344,13 +367,14 @@ fun FluidBlobBackground(
       }
 
       // Center-orbiting ambient core glow blob
-      val c3x = w * (0.50f + 0.12f * sin(driftPhase * 1.5f + 2.5f))
-      val c3y = h * (0.46f + 0.08f * cos(driftPhase * 1.1f + 3.1f))
-      val s3 = (0.92f + 0.08f * sin(morphPhase * 1.4f)) * activeIntensity
+      val c3x = w * (0.50f + 0.12f * sin(driftPhaseB + 2.5f))
+      val c3y = h * (0.46f + 0.08f * cos(driftPhaseA + 3.1f))
+      val s3 = (0.92f + 0.08f * sin(morphPhaseA * 2f)) * activeIntensity
       createOrganicBlobPath(
         center = Offset.Zero,
         baseRadius = rBase3 * s3,
-        phase = morphPhase * 1.25f + 2.2f,
+        phase = morphPhaseA + 2.2f,
+        secondaryPhase = -morphPhaseB,
         pointCount = 12,
         wobbleAmplitude = 0.18f,
         harmonicA = 2,
