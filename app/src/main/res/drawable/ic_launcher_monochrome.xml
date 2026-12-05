@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stopwatch ring -->
+    <path
+        android:pathData="M54,38 A19,19 0 1,1 53.99,38 Z"
+        android:strokeWidth="6.5"
+        android:strokeColor="#FFFFFF" />
+    <!-- Top crown stem and button -->
+    <path
+        android:pathData="M54,32 L54,37 M49.5,31.5 L58.5,31.5"
+        android:strokeWidth="3.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Clock hand -->
+    <path
+        android:pathData="M54,57 L62.5,48.5"
+        android:strokeWidth="3.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Center pivot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,53.5 A3.5,3.5 0 1,1 53.99,53.5 Z" />
+</vector>

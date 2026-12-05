@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/timer_app_icon_1793470917735"
+        android:drawable="@drawable/chrono_timer_icon_1796470258908"
         android:gravity="center" />
 </layer-list>
