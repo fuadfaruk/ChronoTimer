@@ -754,4 +754,85 @@ class ExampleRobolectricTest {
     vm.pauseTimer("t_run")
     vm.pauseInterval()
   }
+
+  @Test
+  fun `test removing and restoring individual and all default quick timers, intervals, and presets with persistence`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm1 = com.example.viewmodel.ChronoViewModel(app)
+
+    // Initially all defaults are visible
+    assertEquals(com.example.data.PresetDefaults.defaultQuickTimerDurations.size, vm1.visibleDefaultQuickTimers.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultTimerPresets.size, vm1.visibleDefaultTimerPresets.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm1.visibleDefaultIntervalConfigs.value.size)
+    assertTrue(vm1.defaultsVisibility.value.hasAnyDefaults)
+    assertFalse(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
+
+    // Add a custom preset and custom interval preset to confirm they are preserved
+    vm1.addCustomPreset("My Essay", 1800L, "Custom", 0xFF00E5FFL)
+    val customInterval = com.example.model.IntervalConfig(
+      id = "my_custom_interval",
+      name = "My Flow",
+      repeatCount = 2,
+      isCustom = true,
+      steps = listOf(com.example.model.IntervalStep(id = "cs1", name = "Focus", durationSeconds = 900))
+    )
+    vm1.saveCustomIntervalPreset(customInterval, selectAfterSave = false)
+
+    // Remove one item from each default category
+    vm1.removeDefaultQuickTimer(15 * 60)
+    vm1.removeDefaultTimerPreset("preset_pomodoro")
+    vm1.removeDefaultIntervalPreset("pomodoro_cycle")
+
+    assertFalse((15 * 60) in vm1.visibleDefaultQuickTimers.value)
+    assertTrue(vm1.visibleDefaultTimerPresets.value.none { it.id == "preset_pomodoro" })
+    assertTrue(vm1.visibleDefaultIntervalConfigs.value.none { it.id == "pomodoro_cycle" })
+    assertTrue(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
+    // Removing selected default interval switches to next available default
+    assertEquals("focus_50_10", vm1.intervalState.value.config.id)
+
+    // Remove ALL defaults across quick timers, intervals, and study presets
+    vm1.removeAllDefaults()
+    assertTrue(vm1.visibleDefaultQuickTimers.value.isEmpty())
+    assertTrue(vm1.visibleDefaultTimerPresets.value.isEmpty())
+    assertTrue(vm1.visibleDefaultIntervalConfigs.value.isEmpty())
+    assertFalse(vm1.defaultsVisibility.value.hasAnyDefaults)
+    assertTrue(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
+
+    // Active interval falls back to custom interval when all defaults are removed
+    assertEquals("my_custom_interval", vm1.intervalState.value.config.id)
+    // Custom presets remain intact
+    assertEquals(1, vm1.customPresets.value.size)
+    assertEquals(1, vm1.customIntervalPresets.value.size)
+
+    // Simulate app restart
+    val vm2 = com.example.viewmodel.ChronoViewModel(app)
+    assertTrue(vm2.visibleDefaultQuickTimers.value.isEmpty())
+    assertTrue(vm2.visibleDefaultTimerPresets.value.isEmpty())
+    assertTrue(vm2.visibleDefaultIntervalConfigs.value.isEmpty())
+    assertFalse(vm2.defaultsVisibility.value.hasAnyDefaults)
+    assertTrue(vm2.defaultsVisibility.value.hasRemovedAnyDefaults)
+
+    // Restore all defaults
+    vm2.restoreAllDefaults()
+    assertEquals(com.example.data.PresetDefaults.defaultQuickTimerDurations.size, vm2.visibleDefaultQuickTimers.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultTimerPresets.size, vm2.visibleDefaultTimerPresets.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm2.visibleDefaultIntervalConfigs.value.size)
+    assertTrue(vm2.defaultsVisibility.value.hasAnyDefaults)
+    assertFalse(vm2.defaultsVisibility.value.hasRemovedAnyDefaults)
+  }
+
+  @Test
+  fun `test removing all default intervals when no custom intervals exist falls back cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.viewmodel.ChronoViewModel(app)
+
+    vm.removeAllDefaultIntervalPresets()
+    assertTrue(vm.visibleDefaultIntervalConfigs.value.isEmpty())
+    assertEquals("custom_blank", vm.intervalState.value.config.id)
+    assertTrue(vm.intervalState.value.phaseRemainingSeconds > 0)
+
+    vm.restoreDefaultIntervalPresets()
+    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm.visibleDefaultIntervalConfigs.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.first().id, vm.intervalState.value.config.id)
+  }
 }

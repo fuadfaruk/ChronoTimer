@@ -37,11 +37,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.PresetDefaults
 import com.example.model.IntervalConfig
 import com.example.model.TimeFormatter
 import com.example.model.TimerPreset
@@ -127,6 +128,9 @@ fun PresetsScreen(
 ) {
   val customPresets by viewModel.customPresets.collectAsStateWithLifecycle()
   val customIntervalPresets by viewModel.customIntervalPresets.collectAsStateWithLifecycle()
+  val visibleDefaultTimerPresets by viewModel.visibleDefaultTimerPresets.collectAsStateWithLifecycle()
+  val visibleDefaultIntervalConfigs by viewModel.visibleDefaultIntervalConfigs.collectAsStateWithLifecycle()
+  val defaultsVisibility by viewModel.defaultsVisibility.collectAsStateWithLifecycle()
 
   // Distinct low-frequency flows so 100ms ticks never recompose the preset list
   val runningBannerFlow = remember(viewModel) {
@@ -156,14 +160,20 @@ fun PresetsScreen(
   val selectedCategory by viewModel.selectedPresetsCategory.collectAsStateWithLifecycle()
   val categories = remember { listOf("All", "Study", "Break", "Intervals", "Custom") }
 
-  val itemsToShow = remember(customPresets, customIntervalPresets, selectedCategory) {
-    val timerItems = (customPresets + PresetDefaults.defaultTimerPresets).map { preset ->
+  val itemsToShow = remember(
+    customPresets,
+    customIntervalPresets,
+    visibleDefaultTimerPresets,
+    visibleDefaultIntervalConfigs,
+    selectedCategory
+  ) {
+    val timerItems = (customPresets + visibleDefaultTimerPresets).map { preset ->
       PresetListItem.Timer(
         preset = preset,
         isCustom = customPresets.any { it.id == preset.id }
       )
     }
-    val intervalItems = (customIntervalPresets + PresetDefaults.defaultIntervalConfigs).map { config ->
+    val intervalItems = (customIntervalPresets + visibleDefaultIntervalConfigs).map { config ->
       PresetListItem.Interval(
         config = config,
         isCustom = config.isCustom
@@ -185,6 +195,7 @@ fun PresetsScreen(
   var showAddPresetDialog by remember { mutableStateOf(false) }
   var showIntervalEditor by remember { mutableStateOf(false) }
   var editingIntervalPreset by remember { mutableStateOf<IntervalConfig?>(null) }
+  var showRemoveAllDefaultsDialog by remember { mutableStateOf(false) }
 
   val colorScheme = MaterialTheme.colorScheme
   val fabInteraction = remember { MutableInteractionSource() }
@@ -273,27 +284,45 @@ fun PresetsScreen(
         }
       }
 
-      LazyRow(
+      Row(
         modifier = Modifier
           .fillMaxWidth()
           .padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        items(categories) { category ->
-          val isSelected = selectedCategory == category
-          val chipInteraction = remember(category) { MutableInteractionSource() }
-          FilterChip(
-            selected = isSelected,
-            onClick = { viewModel.setPresetsCategory(category) },
-            interactionSource = chipInteraction,
-            label = { Text(category, fontSize = 12.sp) },
-            shape = RoundedCornerShape(16.dp),
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-            ),
-            modifier = Modifier.fluidPressScale(chipInteraction)
-          )
+        LazyRow(
+          modifier = Modifier.weight(1f),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          items(categories) { category ->
+            val isSelected = selectedCategory == category
+            val chipInteraction = remember(category) { MutableInteractionSource() }
+            FilterChip(
+              selected = isSelected,
+              onClick = { viewModel.setPresetsCategory(category) },
+              interactionSource = chipInteraction,
+              label = { Text(category, fontSize = 12.sp) },
+              shape = RoundedCornerShape(16.dp),
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+              ),
+              modifier = Modifier.fluidPressScale(chipInteraction)
+            )
+          }
+        }
+
+        if (defaultsVisibility.hasAnyDefaults) {
+          IconButton(
+            onClick = { showRemoveAllDefaultsDialog = true },
+            modifier = Modifier.testTag("presets_remove_defaults_btn")
+          ) {
+            Icon(
+              imageVector = Icons.Default.DeleteSweep,
+              contentDescription = "Remove default presets",
+              tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+            )
+          }
         }
       }
 
@@ -306,7 +335,7 @@ fun PresetsScreen(
         ) {
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-              text = "No custom presets yet",
+              text = if (selectedCategory == "Custom") "No custom presets yet" else "No presets yet",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.SemiBold,
               color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -317,6 +346,22 @@ fun PresetsScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (defaultsVisibility.hasRemovedAnyDefaults && selectedCategory != "Custom") {
+              Spacer(modifier = Modifier.height(14.dp))
+              OutlinedButton(
+                onClick = { viewModel.restoreAllDefaults() },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("presets_restore_defaults_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Restore,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Restore Default Presets")
+              }
+            }
           }
         }
       } else {
@@ -408,18 +453,24 @@ fun PresetsScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                      if (item.isCustom) {
-                        IconButton(
-                          onClick = { viewModel.deleteCustomPreset(preset.id) },
-                          modifier = Modifier.size(36.dp)
-                        ) {
-                          Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Preset",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                            modifier = Modifier.size(17.dp)
-                          )
-                        }
+                      IconButton(
+                        onClick = {
+                          if (item.isCustom) {
+                            viewModel.deleteCustomPreset(preset.id)
+                          } else {
+                            viewModel.removeDefaultTimerPreset(preset.id)
+                          }
+                        },
+                        modifier = Modifier
+                          .size(36.dp)
+                          .testTag("delete_timer_preset_${preset.id}")
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.Delete,
+                          contentDescription = "Remove Preset",
+                          tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
+                          modifier = Modifier.size(17.dp)
+                        )
                       }
 
                       Button(
@@ -561,17 +612,25 @@ fun PresetsScreen(
                             modifier = Modifier.size(16.dp)
                           )
                         }
-                        IconButton(
-                          onClick = { viewModel.deleteCustomIntervalPreset(config.id) },
-                          modifier = Modifier.size(34.dp)
-                        ) {
-                          Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Interval Preset",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                            modifier = Modifier.size(16.dp)
-                          )
-                        }
+                      }
+                      IconButton(
+                        onClick = {
+                          if (item.isCustom) {
+                            viewModel.deleteCustomIntervalPreset(config.id)
+                          } else {
+                            viewModel.removeDefaultIntervalPreset(config.id)
+                          }
+                        },
+                        modifier = Modifier
+                          .size(34.dp)
+                          .testTag("delete_interval_preset_${config.id}")
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.Delete,
+                          contentDescription = "Remove Interval Preset",
+                          tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
+                          modifier = Modifier.size(16.dp)
+                        )
                       }
 
                       Button(
@@ -641,6 +700,51 @@ fun PresetsScreen(
         onDelete = { presetId ->
           viewModel.deleteCustomIntervalPreset(presetId)
           showIntervalEditor = false
+        }
+      )
+    }
+
+    if (showRemoveAllDefaultsDialog) {
+      AlertDialog(
+        onDismissRequest = { showRemoveAllDefaultsDialog = false },
+        icon = {
+          Icon(
+            imageVector = Icons.Default.DeleteSweep,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error
+          )
+        },
+        title = {
+          Text(
+            text = "Remove All Defaults?",
+            fontWeight = FontWeight.Bold
+          )
+        },
+        text = {
+          Text(
+            text = "This removes all default quick timer presets, default intervals, and default study presets. Your custom presets remain untouched, and defaults can be restored anytime in Settings.",
+            style = MaterialTheme.typography.bodyMedium
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              viewModel.removeAllDefaults()
+              showRemoveAllDefaultsDialog = false
+            },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError
+            ),
+            modifier = Modifier.testTag("presets_confirm_remove_all_defaults_btn")
+          ) {
+            Text("Remove All", fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showRemoveAllDefaultsDialog = false }) {
+            Text("Cancel")
+          }
         }
       )
     }

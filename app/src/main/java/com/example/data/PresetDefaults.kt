@@ -88,6 +88,14 @@ object PresetDefaults {
     )
   )
 
+  val defaultQuickTimerDurations = listOf(
+    15 * 60,
+    25 * 60,
+    45 * 60,
+    50 * 60,
+    60 * 60
+  )
+
   val defaultIntervalConfigs = listOf(
     IntervalConfig(
       id = "pomodoro_cycle",
@@ -130,6 +138,9 @@ class PresetRepository(context: Context) {
 
   private val KEY_CUSTOM_PRESETS = "custom_timer_presets"
   private val KEY_CUSTOM_INTERVAL_PRESETS = "custom_interval_presets"
+  private val KEY_REMOVED_DEFAULT_QUICK_TIMERS = "removed_default_quick_timers"
+  private val KEY_REMOVED_DEFAULT_TIMER_PRESETS = "removed_default_timer_presets"
+  private val KEY_REMOVED_DEFAULT_INTERVAL_PRESETS = "removed_default_interval_presets"
   private val KEY_APP_SESSION_STATE = "app_session_state_v1"
   private val KEY_SOUND_ENABLED = "setting_sound_enabled"
   private val KEY_VIBE_ENABLED = "setting_vibe_enabled"
@@ -187,6 +198,35 @@ class PresetRepository(context: Context) {
 
   fun getDynamicColorEnabled(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
   fun setDynamicColorEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+
+  fun getRemovedDefaultQuickTimers(): Set<Int> {
+    return prefs.getStringSet(KEY_REMOVED_DEFAULT_QUICK_TIMERS, emptySet())
+      ?.mapNotNull { it.toIntOrNull() }
+      ?.toSet()
+      ?: emptySet()
+  }
+
+  fun setRemovedDefaultQuickTimers(durations: Set<Int>) {
+    prefs.edit()
+      .putStringSet(KEY_REMOVED_DEFAULT_QUICK_TIMERS, durations.map { it.toString() }.toSet())
+      .apply()
+  }
+
+  fun getRemovedDefaultTimerPresets(): Set<String> {
+    return prefs.getStringSet(KEY_REMOVED_DEFAULT_TIMER_PRESETS, emptySet())?.toSet() ?: emptySet()
+  }
+
+  fun setRemovedDefaultTimerPresets(ids: Set<String>) {
+    prefs.edit().putStringSet(KEY_REMOVED_DEFAULT_TIMER_PRESETS, ids.toSet()).apply()
+  }
+
+  fun getRemovedDefaultIntervalPresets(): Set<String> {
+    return prefs.getStringSet(KEY_REMOVED_DEFAULT_INTERVAL_PRESETS, emptySet())?.toSet() ?: emptySet()
+  }
+
+  fun setRemovedDefaultIntervalPresets(ids: Set<String>) {
+    prefs.edit().putStringSet(KEY_REMOVED_DEFAULT_INTERVAL_PRESETS, ids.toSet()).apply()
+  }
 
   fun loadCustomPresets(): List<TimerPreset> {
     val raw = prefs.getString(KEY_CUSTOM_PRESETS, null) ?: return emptyList()

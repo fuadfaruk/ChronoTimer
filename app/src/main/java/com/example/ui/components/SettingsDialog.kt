@@ -37,19 +37,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.MoreTime
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +73,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -99,7 +107,9 @@ fun SettingsDialog(
   onDismiss: () -> Unit
 ) {
   val settings by viewModel.settings.collectAsState()
+  val defaultsVisibility by viewModel.defaultsVisibility.collectAsState()
   var showQuickAddDialog by remember { mutableStateOf(false) }
+  var showConfirmRemoveAllDefaults by remember { mutableStateOf(false) }
   val audioPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument()
   ) { uri ->
@@ -690,6 +700,127 @@ fun SettingsDialog(
                 )
               }
             }
+
+            HorizontalDivider(
+              modifier = Modifier.padding(vertical = 2.dp),
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+
+            Text(
+              text = "PRESETS & DEFAULTS",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary
+            )
+
+            Card(
+              shape = RoundedCornerShape(16.dp),
+              colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+              ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                SettingsToggleRow(
+                  icon = Icons.Default.Timer,
+                  title = "Default Quick Timers",
+                  subtitle = "${defaultsVisibility.visibleQuickTimersCount} of ${defaultsVisibility.totalQuickTimersCount} shown on Timer tab",
+                  checked = defaultsVisibility.hasAnyQuickTimers,
+                  onToggle = {
+                    if (defaultsVisibility.hasAnyQuickTimers) {
+                      viewModel.removeAllDefaultQuickTimers()
+                    } else {
+                      viewModel.restoreDefaultQuickTimers()
+                    }
+                  },
+                  switchTestTag = "settings_default_quick_timers_switch"
+                )
+
+                SettingsToggleRow(
+                  icon = Icons.AutoMirrored.Filled.DirectionsRun,
+                  title = "Default Interval Presets",
+                  subtitle = "${defaultsVisibility.visibleIntervalPresetsCount} of ${defaultsVisibility.totalIntervalPresetsCount} shown on Interval & Presets",
+                  checked = defaultsVisibility.hasAnyIntervalPresets,
+                  onToggle = {
+                    if (defaultsVisibility.hasAnyIntervalPresets) {
+                      viewModel.removeAllDefaultIntervalPresets()
+                    } else {
+                      viewModel.restoreDefaultIntervalPresets()
+                    }
+                  },
+                  switchTestTag = "settings_default_intervals_switch"
+                )
+
+                SettingsToggleRow(
+                  icon = Icons.Default.Bookmarks,
+                  title = "Default Study Presets",
+                  subtitle = "${defaultsVisibility.visibleTimerPresetsCount} of ${defaultsVisibility.totalTimerPresetsCount} shown on Presets tab",
+                  checked = defaultsVisibility.hasAnyTimerPresets,
+                  onToggle = {
+                    if (defaultsVisibility.hasAnyTimerPresets) {
+                      viewModel.removeAllDefaultTimerPresets()
+                    } else {
+                      viewModel.restoreDefaultTimerPresets()
+                    }
+                  },
+                  switchTestTag = "settings_default_presets_switch"
+                )
+
+                if (defaultsVisibility.hasAnyDefaults) {
+                  OutlinedButton(
+                    onClick = { showConfirmRemoveAllDefaults = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                      contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = 48.dp)
+                      .testTag("settings_remove_all_defaults_btn")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.DeleteSweep,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text = "Remove All Defaults",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold
+                    )
+                  }
+                }
+
+                if (defaultsVisibility.hasRemovedAnyDefaults) {
+                  OutlinedButton(
+                    onClick = { viewModel.restoreAllDefaults() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = 48.dp)
+                      .testTag("settings_restore_all_defaults_btn")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Restore,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text = "Restore All Defaults",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold
+                    )
+                  }
+                }
+              }
+            }
           }
 
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -725,6 +856,51 @@ fun SettingsDialog(
       onConfirm = { mins, secs ->
         viewModel.setQuickAddIncrement(mins, secs)
         showQuickAddDialog = false
+      }
+    )
+  }
+
+  if (showConfirmRemoveAllDefaults) {
+    AlertDialog(
+      onDismissRequest = { showConfirmRemoveAllDefaults = false },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.DeleteSweep,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.error
+        )
+      },
+      title = {
+        Text(
+          text = "Remove All Defaults?",
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Text(
+          text = "This removes all built-in quick timer pills, default interval presets, and default study presets. Your custom presets will not be affected, and you can restore defaults anytime in Settings.",
+          style = MaterialTheme.typography.bodyMedium
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            viewModel.removeAllDefaults()
+            showConfirmRemoveAllDefaults = false
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError
+          ),
+          modifier = Modifier.testTag("confirm_remove_all_defaults_btn")
+        ) {
+          Text("Remove All", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showConfirmRemoveAllDefaults = false }) {
+          Text("Cancel")
+        }
       }
     )
   }

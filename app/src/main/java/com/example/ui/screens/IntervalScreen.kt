@@ -73,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +94,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.PresetDefaults
 import com.example.model.IntervalConfig
 import com.example.model.IntervalPhase
 import com.example.model.TimeFormatter
@@ -214,12 +214,14 @@ fun IntervalScreen(
   val meta by metaFlow.collectAsStateWithLifecycle(initialValue = initialMeta)
   val audioMeta by audioMetaFlow.collectAsStateWithLifecycle(initialValue = initialAudioMeta)
   val customIntervalPresets by viewModel.customIntervalPresets.collectAsStateWithLifecycle()
+  val visibleDefaultIntervalConfigs by viewModel.visibleDefaultIntervalConfigs.collectAsStateWithLifecycle()
 
   var showPresetEditor by remember { mutableStateOf(false) }
   var editingPreset by remember { mutableStateOf<IntervalConfig?>(null) }
   var showWhiteNoiseSheet by remember { mutableStateOf(false) }
   var showStepSoundPicker by remember { mutableStateOf(false) }
   var showEditQuickAddDialog by remember { mutableStateOf(false) }
+  var pendingRemoveDefaultInterval by remember { mutableStateOf<IntervalConfig?>(null) }
 
   val config = meta.config
   val currentStep = config.steps.getOrNull(meta.currentStepIndex)
@@ -527,27 +529,44 @@ fun IntervalScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically
             ) {
-              PresetDefaults.defaultIntervalConfigs.forEach { defaultConfig ->
+              visibleDefaultIntervalConfigs.forEach { defaultConfig ->
                 val isSelected = config.id == defaultConfig.id
                 val chipInteraction = remember(defaultConfig.id) { MutableInteractionSource() }
-                FilterChip(
-                  selected = isSelected,
-                  onClick = { viewModel.selectIntervalConfig(defaultConfig) },
-                  interactionSource = chipInteraction,
-                  label = {
-                    Text(
-                      text = defaultConfig.name.substringBefore(" ("),
-                      fontSize = 12.sp,
-                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                  },
+                Surface(
                   shape = RoundedCornerShape(16.dp),
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                  ),
-                  modifier = Modifier.fluidPressScale(chipInteraction)
-                )
+                  color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                  } else {
+                    Color.Transparent
+                  },
+                  border = if (isSelected) {
+                    null
+                  } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                  },
+                  modifier = Modifier
+                    .fluidPressScale(chipInteraction)
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                      interactionSource = chipInteraction,
+                      indication = LocalIndication.current,
+                      onClick = { viewModel.selectIntervalConfig(defaultConfig) },
+                      onLongClick = { pendingRemoveDefaultInterval = defaultConfig }
+                    )
+                    .testTag("interval_default_preset_chip_${defaultConfig.id}")
+                ) {
+                  Text(
+                    text = defaultConfig.name.substringBefore(" ("),
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) {
+                      MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                  )
+                }
               }
 
               customIntervalPresets.forEach { preset ->
@@ -1329,6 +1348,57 @@ fun IntervalScreen(
       onConfirm = { mins, secs ->
         viewModel.setQuickAddIncrement(mins, secs)
         showEditQuickAddDialog = false
+      }
+    )
+  }
+
+  pendingRemoveDefaultInterval?.let { targetConfig ->
+    AlertDialog(
+      onDismissRequest = { pendingRemoveDefaultInterval = null },
+      title = {
+        Text(
+          text = "Remove Default Interval?",
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Text(
+          text = "Remove \"${targetConfig.name.substringBefore(" (")}\" or remove all default interval presets? You can restore defaults anytime in Settings.",
+          style = MaterialTheme.typography.bodyMedium
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            viewModel.removeDefaultIntervalPreset(targetConfig.id)
+            pendingRemoveDefaultInterval = null
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError
+          )
+        ) {
+          Text("Remove", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(onClick = { pendingRemoveDefaultInterval = null }) {
+            Text("Cancel")
+          }
+          TextButton(
+            onClick = {
+              viewModel.removeAllDefaultIntervalPresets()
+              pendingRemoveDefaultInterval = null
+            }
+          ) {
+            Text(
+              text = "Remove All",
+              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
+        }
       }
     )
   }

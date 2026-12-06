@@ -194,10 +194,12 @@ fun TimerScreen(
 
   val meta by metaFlow.collectAsStateWithLifecycle(initialValue = initialActive)
   val settingsMeta by settingsMetaFlow.collectAsStateWithLifecycle(initialValue = initialSettingsMeta)
+  val visibleDefaultQuickTimers by viewModel.visibleDefaultQuickTimers.collectAsStateWithLifecycle()
 
   var showEditDurationDialog by remember { mutableStateOf(false) }
   var showEditQuickAddDialog by remember { mutableStateOf(false) }
   var showWhiteNoiseSheet by remember { mutableStateOf(false) }
+  var pendingRemoveQuickTimerSec by remember { mutableStateOf<Int?>(null) }
 
   val activeMeta = meta ?: return
 
@@ -514,46 +516,51 @@ fun TimerScreen(
             .horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.Center
         ) {
-          val presets = remember {
-            listOf(
-              15 * 60 to "15m",
-              25 * 60 to "25m",
-              45 * 60 to "45m",
-              50 * 60 to "50m",
-              60 * 60 to "60m"
-            )
-          }
-
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            presets.forEach { (sec, label) ->
+            visibleDefaultQuickTimers.forEach { sec ->
+              val label = TimeFormatter.formatDurationSummary(sec.toLong())
               val isSelected = currentTotalSec == sec
               val chipInteraction = remember(sec) { MutableInteractionSource() }
-              FilterChip(
-                selected = isSelected,
-                onClick = {
-                  viewModel.updateCurrentTimerDuration(activeMeta.timerId, sec.toLong())
-                },
-                interactionSource = chipInteraction,
-                label = {
-                  Text(
-                    text = label,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                  )
-                },
+              Surface(
                 shape = RoundedCornerShape(16.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                  selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                color = if (isSelected) {
+                  MaterialTheme.colorScheme.primaryContainer
+                } else {
+                  Color.Transparent
+                },
+                border = BorderStroke(
+                  width = 1.dp,
+                  color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                  }
                 ),
-                border = FilterChipDefaults.filterChipBorder(
-                  enabled = true,
-                  selected = isSelected,
-                  borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                  selectedBorderColor = MaterialTheme.colorScheme.primary
-                ),
-                modifier = Modifier.fluidPressScale(chipInteraction)
-              )
+                modifier = Modifier
+                  .fluidPressScale(chipInteraction)
+                  .clip(RoundedCornerShape(16.dp))
+                  .combinedClickable(
+                    interactionSource = chipInteraction,
+                    indication = LocalIndication.current,
+                    onClick = {
+                      viewModel.updateCurrentTimerDuration(activeMeta.timerId, sec.toLong())
+                    },
+                    onLongClick = { pendingRemoveQuickTimerSec = sec }
+                  )
+                  .testTag("timer_default_quick_chip_$sec")
+              ) {
+                Text(
+                  text = label,
+                  fontSize = 13.sp,
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                  color = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+              }
             }
 
             val customChipInteraction = remember { MutableInteractionSource() }
@@ -784,6 +791,57 @@ fun TimerScreen(
       onConfirm = { mins, secs ->
         viewModel.setQuickAddIncrement(mins, secs)
         showEditQuickAddDialog = false
+      }
+    )
+  }
+
+  pendingRemoveQuickTimerSec?.let { targetSec ->
+    AlertDialog(
+      onDismissRequest = { pendingRemoveQuickTimerSec = null },
+      title = {
+        Text(
+          text = "Remove Quick Timer?",
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Text(
+          text = "Remove \"${TimeFormatter.formatDurationSummary(targetSec.toLong())}\" or remove all default quick timer pills? You can restore them anytime in Settings.",
+          style = MaterialTheme.typography.bodyMedium
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            viewModel.removeDefaultQuickTimer(targetSec)
+            pendingRemoveQuickTimerSec = null
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError
+          )
+        ) {
+          Text("Remove", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(onClick = { pendingRemoveQuickTimerSec = null }) {
+            Text("Cancel")
+          }
+          TextButton(
+            onClick = {
+              viewModel.removeAllDefaultQuickTimers()
+              pendingRemoveQuickTimerSec = null
+            }
+          ) {
+            Text(
+              text = "Remove All",
+              color = MaterialTheme.colorScheme.error,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
+        }
       }
     )
   }

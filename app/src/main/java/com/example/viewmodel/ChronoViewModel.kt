@@ -114,6 +114,25 @@ data class SettingsState(
   val quickAddSeconds: Int = 300
 )
 
+@Immutable
+data class DefaultsVisibilityState(
+  val visibleQuickTimersCount: Int = PresetDefaults.defaultQuickTimerDurations.size,
+  val totalQuickTimersCount: Int = PresetDefaults.defaultQuickTimerDurations.size,
+  val visibleTimerPresetsCount: Int = PresetDefaults.defaultTimerPresets.size,
+  val totalTimerPresetsCount: Int = PresetDefaults.defaultTimerPresets.size,
+  val visibleIntervalPresetsCount: Int = PresetDefaults.defaultIntervalConfigs.size,
+  val totalIntervalPresetsCount: Int = PresetDefaults.defaultIntervalConfigs.size
+) {
+  val hasAnyQuickTimers: Boolean get() = visibleQuickTimersCount > 0
+  val hasAnyTimerPresets: Boolean get() = visibleTimerPresetsCount > 0
+  val hasAnyIntervalPresets: Boolean get() = visibleIntervalPresetsCount > 0
+  val hasAnyDefaults: Boolean get() = hasAnyQuickTimers || hasAnyTimerPresets || hasAnyIntervalPresets
+  val hasRemovedAnyDefaults: Boolean
+    get() = visibleQuickTimersCount < totalQuickTimersCount ||
+      visibleTimerPresetsCount < totalTimerPresetsCount ||
+      visibleIntervalPresetsCount < totalIntervalPresetsCount
+}
+
 /**
  * Discrete, low-frequency state for the root Activity shell so 16ms/100ms timer ticks
  * never trigger recomposition of the top bar, bottom bar, or ambient backdrop.
@@ -179,9 +198,74 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
   val timerState: StateFlow<TimerUiState> = _timerState.asStateFlow()
   private var timerTickerJob: Job? = null
 
+  private val emptyFallbackIntervalConfig = IntervalConfig(
+    id = "custom_blank",
+    name = "Custom Interval",
+    warmupSec = 0,
+    workSec = 25 * 60,
+    restSec = 5 * 60,
+    sets = 4,
+    isCustom = false
+  )
+
+  private val _removedDefaultQuickTimers = MutableStateFlow(repository.getRemovedDefaultQuickTimers())
+  private val _removedDefaultTimerPresetIds = MutableStateFlow(repository.getRemovedDefaultTimerPresets())
+  private val _removedDefaultIntervalIds = MutableStateFlow(repository.getRemovedDefaultIntervalPresets())
+
+  val visibleDefaultQuickTimers: StateFlow<List<Int>> = _removedDefaultQuickTimers
+    .map { removed -> PresetDefaults.defaultQuickTimerDurations.filterNot { it in removed } }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = PresetDefaults.defaultQuickTimerDurations.filterNot { it in _removedDefaultQuickTimers.value }
+    )
+
+  val visibleDefaultTimerPresets: StateFlow<List<TimerPreset>> = _removedDefaultTimerPresetIds
+    .map { removed -> PresetDefaults.defaultTimerPresets.filterNot { it.id in removed } }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = PresetDefaults.defaultTimerPresets.filterNot { it.id in _removedDefaultTimerPresetIds.value }
+    )
+
+  val visibleDefaultIntervalConfigs: StateFlow<List<IntervalConfig>> = _removedDefaultIntervalIds
+    .map { removed -> PresetDefaults.defaultIntervalConfigs.filterNot { it.id in removed } }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.Eagerly,
+      initialValue = PresetDefaults.defaultIntervalConfigs.filterNot { it.id in _removedDefaultIntervalIds.value }
+    )
+
+  val defaultsVisibility: StateFlow<DefaultsVisibilityState> = combine(
+    _removedDefaultQuickTimers,
+    _removedDefaultTimerPresetIds,
+    _removedDefaultIntervalIds
+  ) { removedQuick, removedTimer, removedInterval ->
+    DefaultsVisibilityState(
+      visibleQuickTimersCount = PresetDefaults.defaultQuickTimerDurations.count { it !in removedQuick },
+      totalQuickTimersCount = PresetDefaults.defaultQuickTimerDurations.size,
+      visibleTimerPresetsCount = PresetDefaults.defaultTimerPresets.count { it.id !in removedTimer },
+      totalTimerPresetsCount = PresetDefaults.defaultTimerPresets.size,
+      visibleIntervalPresetsCount = PresetDefaults.defaultIntervalConfigs.count { it.id !in removedInterval },
+      totalIntervalPresetsCount = PresetDefaults.defaultIntervalConfigs.size
+    )
+  }.stateIn(
+    scope = viewModelScope,
+    started = SharingStarted.Eagerly,
+    initialValue = DefaultsVisibilityState(
+      visibleQuickTimersCount = PresetDefaults.defaultQuickTimerDurations.count { it !in _removedDefaultQuickTimers.value },
+      totalQuickTimersCount = PresetDefaults.defaultQuickTimerDurations.size,
+      visibleTimerPresetsCount = PresetDefaults.defaultTimerPresets.count { it.id !in _removedDefaultTimerPresetIds.value },
+      totalTimerPresetsCount = PresetDefaults.defaultTimerPresets.size,
+      visibleIntervalPresetsCount = PresetDefaults.defaultIntervalConfigs.count { it.id !in _removedDefaultIntervalIds.value },
+      totalIntervalPresetsCount = PresetDefaults.defaultIntervalConfigs.size
+    )
+  )
+
   // Interval state
   private val _intervalState = MutableStateFlow(
-    PresetDefaults.defaultIntervalConfigs.first().let { initial ->
+    (PresetDefaults.defaultIntervalConfigs.firstOrNull { it.id !in _removedDefaultIntervalIds.value }
+      ?: emptyFallbackIntervalConfig).let { initial ->
       val initialSec = initialIntervalSeconds(initial)
       IntervalUiState(
         config = initial,
@@ -238,6 +322,14 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       val loadedIntervals = repository.loadCustomIntervalPresets()
       if (!customIntervalPresetsModified) {
         _customIntervalPresets.value = loadedIntervals
+        val currentInterval = _intervalState.value
+        if (currentInterval.config.id == emptyFallbackIntervalConfig.id &&
+          !currentInterval.hasStarted &&
+          !currentInterval.isRunning &&
+          loadedIntervals.isNotEmpty()
+        ) {
+          selectIntervalConfig(loadedIntervals.first())
+        }
       }
     }
   }
@@ -1326,13 +1418,16 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       repository.saveCustomIntervalPresets(updated)
     }
     if (_intervalState.value.config.id == presetId) {
-      selectIntervalConfig(PresetDefaults.defaultIntervalConfigs.first())
+      val fallback = visibleDefaultIntervalConfigs.value.firstOrNull()
+        ?: updated.firstOrNull()
+        ?: emptyFallbackIntervalConfig
+      selectIntervalConfig(fallback)
     }
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
   // -------------------------------------------------------------
-  // PRESET MANAGEMENT
+  // PRESET & DEFAULT MANAGEMENT
   // -------------------------------------------------------------
   fun addCustomPreset(title: String, durationSeconds: Long, category: String, colorHex: Long) {
     customPresetsModified = true
@@ -1359,6 +1454,119 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO) {
       repository.saveCustomPresets(updated)
     }
+  }
+
+  fun removeDefaultQuickTimer(durationSeconds: Int) {
+    val updated = _removedDefaultQuickTimers.value + durationSeconds
+    _removedDefaultQuickTimers.value = updated
+    repository.setRemovedDefaultQuickTimers(updated)
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeAllDefaultQuickTimers() {
+    val updated = PresetDefaults.defaultQuickTimerDurations.toSet()
+    _removedDefaultQuickTimers.value = updated
+    repository.setRemovedDefaultQuickTimers(updated)
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun restoreDefaultQuickTimers() {
+    _removedDefaultQuickTimers.value = emptySet()
+    repository.setRemovedDefaultQuickTimers(emptySet())
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeDefaultTimerPreset(presetId: String) {
+    val updated = _removedDefaultTimerPresetIds.value + presetId
+    _removedDefaultTimerPresetIds.value = updated
+    repository.setRemovedDefaultTimerPresets(updated)
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeAllDefaultTimerPresets() {
+    val updated = PresetDefaults.defaultTimerPresets.map { it.id }.toSet()
+    _removedDefaultTimerPresetIds.value = updated
+    repository.setRemovedDefaultTimerPresets(updated)
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun restoreDefaultTimerPresets() {
+    _removedDefaultTimerPresetIds.value = emptySet()
+    repository.setRemovedDefaultTimerPresets(emptySet())
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeDefaultIntervalPreset(configId: String) {
+    val updated = _removedDefaultIntervalIds.value + configId
+    _removedDefaultIntervalIds.value = updated
+    repository.setRemovedDefaultIntervalPresets(updated)
+    val currentInterval = _intervalState.value
+    if (currentInterval.config.id == configId && !currentInterval.hasStarted && !currentInterval.isRunning) {
+      val fallback = PresetDefaults.defaultIntervalConfigs.firstOrNull { it.id !in updated }
+        ?: _customIntervalPresets.value.firstOrNull()
+        ?: emptyFallbackIntervalConfig
+      selectIntervalConfig(fallback)
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeAllDefaultIntervalPresets() {
+    val updated = PresetDefaults.defaultIntervalConfigs.map { it.id }.toSet()
+    _removedDefaultIntervalIds.value = updated
+    repository.setRemovedDefaultIntervalPresets(updated)
+    val currentInterval = _intervalState.value
+    if (currentInterval.config.id in updated && !currentInterval.hasStarted && !currentInterval.isRunning) {
+      val fallback = _customIntervalPresets.value.firstOrNull() ?: emptyFallbackIntervalConfig
+      selectIntervalConfig(fallback)
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun restoreDefaultIntervalPresets() {
+    _removedDefaultIntervalIds.value = emptySet()
+    repository.setRemovedDefaultIntervalPresets(emptySet())
+    val currentInterval = _intervalState.value
+    if (currentInterval.config.id == emptyFallbackIntervalConfig.id && !currentInterval.hasStarted && !currentInterval.isRunning) {
+      selectIntervalConfig(PresetDefaults.defaultIntervalConfigs.first())
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun removeAllDefaults() {
+    val quickAll = PresetDefaults.defaultQuickTimerDurations.toSet()
+    val timerAll = PresetDefaults.defaultTimerPresets.map { it.id }.toSet()
+    val intervalAll = PresetDefaults.defaultIntervalConfigs.map { it.id }.toSet()
+
+    _removedDefaultQuickTimers.value = quickAll
+    _removedDefaultTimerPresetIds.value = timerAll
+    _removedDefaultIntervalIds.value = intervalAll
+
+    repository.setRemovedDefaultQuickTimers(quickAll)
+    repository.setRemovedDefaultTimerPresets(timerAll)
+    repository.setRemovedDefaultIntervalPresets(intervalAll)
+
+    val currentInterval = _intervalState.value
+    if (currentInterval.config.id in intervalAll && !currentInterval.hasStarted && !currentInterval.isRunning) {
+      val fallback = _customIntervalPresets.value.firstOrNull() ?: emptyFallbackIntervalConfig
+      selectIntervalConfig(fallback)
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
+  fun restoreAllDefaults() {
+    _removedDefaultQuickTimers.value = emptySet()
+    _removedDefaultTimerPresetIds.value = emptySet()
+    _removedDefaultIntervalIds.value = emptySet()
+
+    repository.setRemovedDefaultQuickTimers(emptySet())
+    repository.setRemovedDefaultTimerPresets(emptySet())
+    repository.setRemovedDefaultIntervalPresets(emptySet())
+
+    val currentInterval = _intervalState.value
+    if (currentInterval.config.id == emptyFallbackIntervalConfig.id && !currentInterval.hasStarted && !currentInterval.isRunning) {
+      selectIntervalConfig(PresetDefaults.defaultIntervalConfigs.first())
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
   // -------------------------------------------------------------

@@ -68,4 +68,28 @@ class ExampleUnitTest {
     assertEquals("track1.mp3", config.steps[0].customAudioName)
     assertNull(config.steps[1].customAudioUri)
   }
+
+  @Test
+  fun defaultsVisibilityState_tracksPartialAndFullRemoval() {
+    val allVisible = com.example.viewmodel.DefaultsVisibilityState()
+    assertTrue(allVisible.hasAnyQuickTimers)
+    assertTrue(allVisible.hasAnyIntervalPresets)
+    assertTrue(allVisible.hasAnyTimerPresets)
+    assertTrue(allVisible.hasAnyDefaults)
+    assertFalse(allVisible.hasRemovedAnyDefaults)
+    assertEquals(5, PresetDefaults.defaultQuickTimerDurations.size)
+
+    val partial = allVisible.copy(visibleIntervalPresetsCount = 0)
+    assertFalse(partial.hasAnyIntervalPresets)
+    assertTrue(partial.hasAnyDefaults)
+    assertTrue(partial.hasRemovedAnyDefaults)
+
+    val noneVisible = com.example.viewmodel.DefaultsVisibilityState(
+      visibleQuickTimersCount = 0,
+      visibleTimerPresetsCount = 0,
+      visibleIntervalPresetsCount = 0
+    )
+    assertFalse(noneVisible.hasAnyDefaults)
+    assertTrue(noneVisible.hasRemovedAnyDefaults)
+  }
 }
