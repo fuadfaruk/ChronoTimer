@@ -1363,7 +1363,7 @@ fun IntervalScreen(
       },
       text = {
         Text(
-          text = "Remove \"${targetConfig.name.substringBefore(" (")}\" or remove all default interval presets? You can restore defaults anytime in Settings.",
+          text = "Remove \"${targetConfig.name.substringBefore(" (")}\" or remove all default interval presets?",
           style = MaterialTheme.typography.bodyMedium
         )
       },

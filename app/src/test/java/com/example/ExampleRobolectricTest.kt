@@ -756,7 +756,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `test removing and restoring individual and all default quick timers, intervals, and presets with persistence`() {
+  fun `test removing individual and all default quick timers, intervals, and presets with persistence`() {
     val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     val vm1 = com.example.viewmodel.ChronoViewModel(app)
 
@@ -765,7 +765,6 @@ class ExampleRobolectricTest {
     assertEquals(com.example.data.PresetDefaults.defaultTimerPresets.size, vm1.visibleDefaultTimerPresets.value.size)
     assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm1.visibleDefaultIntervalConfigs.value.size)
     assertTrue(vm1.defaultsVisibility.value.hasAnyDefaults)
-    assertFalse(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
 
     // Add a custom preset and custom interval preset to confirm they are preserved
     vm1.addCustomPreset("My Essay", 1800L, "Custom", 0xFF00E5FFL)
@@ -786,7 +785,6 @@ class ExampleRobolectricTest {
     assertFalse((15 * 60) in vm1.visibleDefaultQuickTimers.value)
     assertTrue(vm1.visibleDefaultTimerPresets.value.none { it.id == "preset_pomodoro" })
     assertTrue(vm1.visibleDefaultIntervalConfigs.value.none { it.id == "pomodoro_cycle" })
-    assertTrue(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
     // Removing selected default interval switches to next available default
     assertEquals("focus_50_10", vm1.intervalState.value.config.id)
 
@@ -796,7 +794,6 @@ class ExampleRobolectricTest {
     assertTrue(vm1.visibleDefaultTimerPresets.value.isEmpty())
     assertTrue(vm1.visibleDefaultIntervalConfigs.value.isEmpty())
     assertFalse(vm1.defaultsVisibility.value.hasAnyDefaults)
-    assertTrue(vm1.defaultsVisibility.value.hasRemovedAnyDefaults)
 
     // Active interval falls back to custom interval when all defaults are removed
     assertEquals("my_custom_interval", vm1.intervalState.value.config.id)
@@ -810,15 +807,14 @@ class ExampleRobolectricTest {
     assertTrue(vm2.visibleDefaultTimerPresets.value.isEmpty())
     assertTrue(vm2.visibleDefaultIntervalConfigs.value.isEmpty())
     assertFalse(vm2.defaultsVisibility.value.hasAnyDefaults)
-    assertTrue(vm2.defaultsVisibility.value.hasRemovedAnyDefaults)
 
-    // Restore all defaults
-    vm2.restoreAllDefaults()
-    assertEquals(com.example.data.PresetDefaults.defaultQuickTimerDurations.size, vm2.visibleDefaultQuickTimers.value.size)
-    assertEquals(com.example.data.PresetDefaults.defaultTimerPresets.size, vm2.visibleDefaultTimerPresets.value.size)
-    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm2.visibleDefaultIntervalConfigs.value.size)
-    assertTrue(vm2.defaultsVisibility.value.hasAnyDefaults)
-    assertFalse(vm2.defaultsVisibility.value.hasRemovedAnyDefaults)
+    // Clearing app data from system settings restores all defaults
+    app.getSharedPreferences("chrono_timer_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+    val vm3 = com.example.viewmodel.ChronoViewModel(app)
+    assertEquals(com.example.data.PresetDefaults.defaultQuickTimerDurations.size, vm3.visibleDefaultQuickTimers.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultTimerPresets.size, vm3.visibleDefaultTimerPresets.value.size)
+    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm3.visibleDefaultIntervalConfigs.value.size)
+    assertTrue(vm3.defaultsVisibility.value.hasAnyDefaults)
   }
 
   @Test
@@ -830,9 +826,5 @@ class ExampleRobolectricTest {
     assertTrue(vm.visibleDefaultIntervalConfigs.value.isEmpty())
     assertEquals("custom_blank", vm.intervalState.value.config.id)
     assertTrue(vm.intervalState.value.phaseRemainingSeconds > 0)
-
-    vm.restoreDefaultIntervalPresets()
-    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.size, vm.visibleDefaultIntervalConfigs.value.size)
-    assertEquals(com.example.data.PresetDefaults.defaultIntervalConfigs.first().id, vm.intervalState.value.config.id)
   }
 }

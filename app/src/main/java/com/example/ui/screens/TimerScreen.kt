@@ -806,7 +806,7 @@ fun TimerScreen(
       },
       text = {
         Text(
-          text = "Remove \"${TimeFormatter.formatDurationSummary(targetSec.toLong())}\" or remove all default quick timer pills? You can restore them anytime in Settings.",
+          text = "Remove \"${TimeFormatter.formatDurationSummary(targetSec.toLong())}\" or remove all default quick timer pills?",
           style = MaterialTheme.typography.bodyMedium
         )
       },

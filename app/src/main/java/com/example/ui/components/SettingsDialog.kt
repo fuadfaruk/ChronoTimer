@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.MoreTime
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
@@ -725,49 +724,31 @@ fun SettingsDialog(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                SettingsToggleRow(
+                DefaultCategoryRemoveRow(
                   icon = Icons.Default.Timer,
                   title = "Default Quick Timers",
-                  subtitle = "${defaultsVisibility.visibleQuickTimersCount} of ${defaultsVisibility.totalQuickTimersCount} shown on Timer tab",
-                  checked = defaultsVisibility.hasAnyQuickTimers,
-                  onToggle = {
-                    if (defaultsVisibility.hasAnyQuickTimers) {
-                      viewModel.removeAllDefaultQuickTimers()
-                    } else {
-                      viewModel.restoreDefaultQuickTimers()
-                    }
-                  },
-                  switchTestTag = "settings_default_quick_timers_switch"
+                  remainingCount = defaultsVisibility.visibleQuickTimersCount,
+                  totalCount = defaultsVisibility.totalQuickTimersCount,
+                  onRemove = { viewModel.removeAllDefaultQuickTimers() },
+                  buttonTestTag = "settings_remove_default_quick_timers_btn"
                 )
 
-                SettingsToggleRow(
+                DefaultCategoryRemoveRow(
                   icon = Icons.AutoMirrored.Filled.DirectionsRun,
                   title = "Default Interval Presets",
-                  subtitle = "${defaultsVisibility.visibleIntervalPresetsCount} of ${defaultsVisibility.totalIntervalPresetsCount} shown on Interval & Presets",
-                  checked = defaultsVisibility.hasAnyIntervalPresets,
-                  onToggle = {
-                    if (defaultsVisibility.hasAnyIntervalPresets) {
-                      viewModel.removeAllDefaultIntervalPresets()
-                    } else {
-                      viewModel.restoreDefaultIntervalPresets()
-                    }
-                  },
-                  switchTestTag = "settings_default_intervals_switch"
+                  remainingCount = defaultsVisibility.visibleIntervalPresetsCount,
+                  totalCount = defaultsVisibility.totalIntervalPresetsCount,
+                  onRemove = { viewModel.removeAllDefaultIntervalPresets() },
+                  buttonTestTag = "settings_remove_default_intervals_btn"
                 )
 
-                SettingsToggleRow(
+                DefaultCategoryRemoveRow(
                   icon = Icons.Default.Bookmarks,
                   title = "Default Study Presets",
-                  subtitle = "${defaultsVisibility.visibleTimerPresetsCount} of ${defaultsVisibility.totalTimerPresetsCount} shown on Presets tab",
-                  checked = defaultsVisibility.hasAnyTimerPresets,
-                  onToggle = {
-                    if (defaultsVisibility.hasAnyTimerPresets) {
-                      viewModel.removeAllDefaultTimerPresets()
-                    } else {
-                      viewModel.restoreDefaultTimerPresets()
-                    }
-                  },
-                  switchTestTag = "settings_default_presets_switch"
+                  remainingCount = defaultsVisibility.visibleTimerPresetsCount,
+                  totalCount = defaultsVisibility.totalTimerPresetsCount,
+                  onRemove = { viewModel.removeAllDefaultTimerPresets() },
+                  buttonTestTag = "settings_remove_default_presets_btn"
                 )
 
                 if (defaultsVisibility.hasAnyDefaults) {
@@ -795,29 +776,13 @@ fun SettingsDialog(
                       fontWeight = FontWeight.SemiBold
                     )
                   }
-                }
-
-                if (defaultsVisibility.hasRemovedAnyDefaults) {
-                  OutlinedButton(
-                    onClick = { viewModel.restoreAllDefaults() },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .heightIn(min = 48.dp)
-                      .testTag("settings_restore_all_defaults_btn")
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.Restore,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                      text = "Restore All Defaults",
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = FontWeight.SemiBold
-                    )
-                  }
+                } else {
+                  Text(
+                    text = "All built-in defaults have been removed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                  )
                 }
               }
             }
@@ -878,7 +843,7 @@ fun SettingsDialog(
       },
       text = {
         Text(
-          text = "This removes all built-in quick timer pills, default interval presets, and default study presets. Your custom presets will not be affected, and you can restore defaults anytime in Settings.",
+          text = "This removes all built-in quick timer pills, default interval presets, and default study presets. Your custom presets will not be affected.",
           style = MaterialTheme.typography.bodyMedium
         )
       },
@@ -959,5 +924,61 @@ private fun SettingsToggleRow(
       onCheckedChange = { onToggle() },
       modifier = Modifier.testTag(switchTestTag)
     )
+  }
+}
+
+@Composable
+private fun DefaultCategoryRemoveRow(
+  icon: ImageVector,
+  title: String,
+  remainingCount: Int,
+  totalCount: Int,
+  onRemove: () -> Unit,
+  buttonTestTag: String
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .padding(horizontal = 4.dp, vertical = 4.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Row(
+      modifier = Modifier
+        .weight(1f)
+        .padding(end = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp)
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = if (remainingCount > 0) "$remainingCount of $totalCount active" else "Removed",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+    if (remainingCount > 0) {
+      TextButton(
+        onClick = onRemove,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        modifier = Modifier.testTag(buttonTestTag)
+      ) {
+        Text("Remove", fontWeight = FontWeight.SemiBold)
+      }
+    }
   }
 }

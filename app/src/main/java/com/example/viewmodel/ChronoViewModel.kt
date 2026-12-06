@@ -127,10 +127,6 @@ data class DefaultsVisibilityState(
   val hasAnyTimerPresets: Boolean get() = visibleTimerPresetsCount > 0
   val hasAnyIntervalPresets: Boolean get() = visibleIntervalPresetsCount > 0
   val hasAnyDefaults: Boolean get() = hasAnyQuickTimers || hasAnyTimerPresets || hasAnyIntervalPresets
-  val hasRemovedAnyDefaults: Boolean
-    get() = visibleQuickTimersCount < totalQuickTimersCount ||
-      visibleTimerPresetsCount < totalTimerPresetsCount ||
-      visibleIntervalPresetsCount < totalIntervalPresetsCount
 }
 
 /**
@@ -1470,12 +1466,6 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
-  fun restoreDefaultQuickTimers() {
-    _removedDefaultQuickTimers.value = emptySet()
-    repository.setRemovedDefaultQuickTimers(emptySet())
-    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
-  }
-
   fun removeDefaultTimerPreset(presetId: String) {
     val updated = _removedDefaultTimerPresetIds.value + presetId
     _removedDefaultTimerPresetIds.value = updated
@@ -1487,12 +1477,6 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     val updated = PresetDefaults.defaultTimerPresets.map { it.id }.toSet()
     _removedDefaultTimerPresetIds.value = updated
     repository.setRemovedDefaultTimerPresets(updated)
-    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
-  }
-
-  fun restoreDefaultTimerPresets() {
-    _removedDefaultTimerPresetIds.value = emptySet()
-    repository.setRemovedDefaultTimerPresets(emptySet())
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
@@ -1522,16 +1506,6 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
-  fun restoreDefaultIntervalPresets() {
-    _removedDefaultIntervalIds.value = emptySet()
-    repository.setRemovedDefaultIntervalPresets(emptySet())
-    val currentInterval = _intervalState.value
-    if (currentInterval.config.id == emptyFallbackIntervalConfig.id && !currentInterval.hasStarted && !currentInterval.isRunning) {
-      selectIntervalConfig(PresetDefaults.defaultIntervalConfigs.first())
-    }
-    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
-  }
-
   fun removeAllDefaults() {
     val quickAll = PresetDefaults.defaultQuickTimerDurations.toSet()
     val timerAll = PresetDefaults.defaultTimerPresets.map { it.id }.toSet()
@@ -1549,22 +1523,6 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     if (currentInterval.config.id in intervalAll && !currentInterval.hasStarted && !currentInterval.isRunning) {
       val fallback = _customIntervalPresets.value.firstOrNull() ?: emptyFallbackIntervalConfig
       selectIntervalConfig(fallback)
-    }
-    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
-  }
-
-  fun restoreAllDefaults() {
-    _removedDefaultQuickTimers.value = emptySet()
-    _removedDefaultTimerPresetIds.value = emptySet()
-    _removedDefaultIntervalIds.value = emptySet()
-
-    repository.setRemovedDefaultQuickTimers(emptySet())
-    repository.setRemovedDefaultTimerPresets(emptySet())
-    repository.setRemovedDefaultIntervalPresets(emptySet())
-
-    val currentInterval = _intervalState.value
-    if (currentInterval.config.id == emptyFallbackIntervalConfig.id && !currentInterval.hasStarted && !currentInterval.isRunning) {
-      selectIntervalConfig(PresetDefaults.defaultIntervalConfigs.first())
     }
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }

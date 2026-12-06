@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -346,22 +345,6 @@ fun PresetsScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (defaultsVisibility.hasRemovedAnyDefaults && selectedCategory != "Custom") {
-              Spacer(modifier = Modifier.height(14.dp))
-              OutlinedButton(
-                onClick = { viewModel.restoreAllDefaults() },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.testTag("presets_restore_defaults_btn")
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Restore,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Restore Default Presets")
-              }
-            }
           }
         }
       } else {
@@ -722,7 +705,7 @@ fun PresetsScreen(
         },
         text = {
           Text(
-            text = "This removes all default quick timer presets, default intervals, and default study presets. Your custom presets remain untouched, and defaults can be restored anytime in Settings.",
+            text = "This removes all default quick timer presets, default intervals, and default study presets. Your custom presets remain untouched.",
             style = MaterialTheme.typography.bodyMedium
           )
         },

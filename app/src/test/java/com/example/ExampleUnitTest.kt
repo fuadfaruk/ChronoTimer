@@ -76,13 +76,11 @@ class ExampleUnitTest {
     assertTrue(allVisible.hasAnyIntervalPresets)
     assertTrue(allVisible.hasAnyTimerPresets)
     assertTrue(allVisible.hasAnyDefaults)
-    assertFalse(allVisible.hasRemovedAnyDefaults)
     assertEquals(5, PresetDefaults.defaultQuickTimerDurations.size)
 
     val partial = allVisible.copy(visibleIntervalPresetsCount = 0)
     assertFalse(partial.hasAnyIntervalPresets)
     assertTrue(partial.hasAnyDefaults)
-    assertTrue(partial.hasRemovedAnyDefaults)
 
     val noneVisible = com.example.viewmodel.DefaultsVisibilityState(
       visibleQuickTimersCount = 0,
@@ -90,6 +88,5 @@ class ExampleUnitTest {
       visibleIntervalPresetsCount = 0
     )
     assertFalse(noneVisible.hasAnyDefaults)
-    assertTrue(noneVisible.hasRemovedAnyDefaults)
   }
 }
