@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,11 +30,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -222,12 +228,19 @@ fun PresetsScreen(
       }
     }
   ) { padding ->
-    Column(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
-        .padding(padding)
-        .padding(horizontal = 16.dp, vertical = 4.dp)
+        .padding(padding),
+      contentAlignment = Alignment.TopCenter
     ) {
+      val gridColumns = if (maxWidth >= 680.dp) 2 else 1
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .widthIn(max = 960.dp)
+          .padding(horizontal = 16.dp, vertical = 4.dp)
+      ) {
       AnimatedVisibility(
         visible = runningSummary != null,
         enter = fadeIn(tween(240)) + expandVertically(),
@@ -348,11 +361,13 @@ fun PresetsScreen(
           }
         }
       } else {
-        LazyColumn(
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(gridColumns),
           modifier = Modifier
             .fillMaxWidth()
             .weight(1f),
           contentPadding = PaddingValues(bottom = 88.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           items(itemsToShow, key = { it.key }) { item ->
@@ -650,6 +665,7 @@ fun PresetsScreen(
         }
       }
     }
+    }
 
     if (showAddPresetDialog) {
       AddCustomPresetDialog(
@@ -779,7 +795,12 @@ fun AddCustomPresetDialog(
     onDismissRequest = onDismiss,
     title = { Text("New Study Preset", fontWeight = FontWeight.Bold) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
         OutlinedTextField(
           value = title,
           onValueChange = { title = it },

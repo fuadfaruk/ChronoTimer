@@ -31,10 +31,17 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -129,7 +137,9 @@ fun TimerScreen(
   viewModel: ChronoViewModel,
   modifier: Modifier = Modifier,
   standbyTopPadding: Dp = 0.dp,
-  standbyBottomPadding: Dp = 0.dp
+  standbyBottomPadding: Dp = 0.dp,
+  standbyStartPadding: Dp = 0.dp,
+  standbyEndPadding: Dp = 0.dp
 ) {
   val metaFlow = remember(viewModel) {
     viewModel.timerState
@@ -211,33 +221,33 @@ fun TimerScreen(
   val quickAddSec = settingsMeta.quickAddSeconds
   val quickAddLabel = remember(quickAddSec) { formatQuickAddButtonLabel(quickAddSec) }
 
+  val layoutDirection = LocalLayoutDirection.current
+  val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
+  val cutoutTop = cutoutInsets.calculateTopPadding()
+  val cutoutBottom = cutoutInsets.calculateBottomPadding()
+  val cutoutStart = cutoutInsets.calculateStartPadding(layoutDirection)
+  val cutoutEnd = cutoutInsets.calculateEndPadding(layoutDirection)
+
   // Smoothly animate outer clearance so system bars hiding/showing never triggers a layout snap
   val topPad by animateDpAsState(
-    targetValue = if (isFocusMode) 24.dp else standbyTopPadding + 8.dp,
+    targetValue = if (isFocusMode) maxOf(20.dp, cutoutTop + 8.dp) else standbyTopPadding + 8.dp,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
     label = "timer_top_pad"
   )
   val bottomPad by animateDpAsState(
-    targetValue = if (isFocusMode) 24.dp else standbyBottomPadding + 8.dp,
+    targetValue = if (isFocusMode) maxOf(20.dp, cutoutBottom + 8.dp) else standbyBottomPadding + 8.dp,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
     label = "timer_bottom_pad"
   )
-
-  // Persistent dial smoothly scales via GPU graphicsLayer (240dp standby <-> 280dp focus)
-  val dialHeightDp by animateDpAsState(
-    targetValue = if (isFocusMode) 280.dp else 240.dp,
+  val startPad by animateDpAsState(
+    targetValue = if (isFocusMode) cutoutStart else standbyStartPadding,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-    label = "timer_dial_height"
+    label = "timer_start_pad"
   )
-  val dialMorphScaleState = animateFloatAsState(
-    targetValue = if (isFocusMode) 1f else 240f / 280f,
+  val endPad by animateDpAsState(
+    targetValue = if (isFocusMode) cutoutEnd else standbyEndPadding,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-    label = "timer_dial_morph_scale"
-  )
-  val dialBottomGap by animateDpAsState(
-    targetValue = if (isFocusMode) 48.dp else 20.dp,
-    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-    label = "timer_dial_bottom_gap"
+    label = "timer_end_pad"
   )
 
   val primaryButtonColor by animateColorAsState(
@@ -249,26 +259,6 @@ fun TimerScreen(
     targetValue = if (isFocusMode && isRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
     animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
     label = "timer_primary_btn_content_color"
-  )
-  val primaryButtonWidth by animateDpAsState(
-    targetValue = if (isFocusMode) 136.dp else 148.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "timer_primary_btn_width"
-  )
-  val actionRowGap by animateDpAsState(
-    targetValue = if (isFocusMode) 16.dp else 18.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "timer_action_row_gap"
-  )
-  val quickAddWidth by animateDpAsState(
-    targetValue = if (isFocusMode) 88.dp else 58.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "timer_quick_add_width"
-  )
-  val quickAddHeight by animateDpAsState(
-    targetValue = if (isFocusMode) 60.dp else 58.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "timer_quick_add_height"
   )
   val quickAddBorderAlpha by animateFloatAsState(
     targetValue = if (isFocusMode) 0f else 0.55f,
@@ -308,459 +298,591 @@ fun TimerScreen(
     label = "badge_timer_color"
   )
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(start = 20.dp, end = 20.dp, top = topPad, bottom = bottomPad),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.Center
-  ) {
-    // 1. Top Standby Chrome (Study Noise Pill, Active Timers Switcher, Timer Title Badge)
-    AnimatedVisibility(
-      visible = !isFocusMode,
-      enter = fadeIn(tween(durationMillis = 300, delayMillis = 50, easing = FastOutSlowInEasing)) +
-        expandVertically(
-          animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-          expandFrom = Alignment.Bottom
-        ),
-      exit = fadeOut(tween(durationMillis = 190, easing = FastOutSlowInEasing)) +
-        shrinkVertically(
-          animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-          shrinkTowards = Alignment.Bottom
-        )
-    ) {
-      Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-          shape = RoundedCornerShape(20.dp),
-          color = noiseContainerColor,
-          border = BorderStroke(1.dp, noiseBorderColor),
-          modifier = Modifier
-            .fluidPressScale(noisePillInteraction)
-            .animateContentSize(
-              animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow
-              )
-            )
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(
-              interactionSource = noisePillInteraction,
-              indication = LocalIndication.current
-            ) { showWhiteNoiseSheet = true }
-            .testTag("timer_white_noise_card")
-        ) {
-          Row(
-            modifier = Modifier
-              .widthIn(max = 268.dp)
-              .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            if (settingsMeta.isWhiteNoisePlaying) {
-              AnimatedAudioWaves(color = MaterialTheme.colorScheme.secondary)
-            } else {
-              Icon(
-                imageVector = Icons.Default.Headphones,
-                contentDescription = null,
-                tint = if (settingsMeta.whiteNoiseEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-              )
-            }
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val contentOuterPadH = if (maxWidth < 360.dp) 14.dp else 20.dp
+    val availableWidth = (maxWidth - startPad - endPad - contentOuterPadH * 2).coerceAtLeast(220.dp)
+    val availableHeight = (maxHeight - topPad - bottomPad).coerceAtLeast(180.dp)
+    val isLandscapeSplit = availableWidth >= 520.dp && availableWidth > availableHeight && availableHeight < 500.dp
+    val isCompactHeight = availableHeight < 540.dp
 
-            val isCustomSelected = settingsMeta.whiteNoiseProfile == NoiseProfile.CUSTOM_AUDIO &&
-              !settingsMeta.customAudioName.isNullOrBlank()
-            val pillLabel = when {
-              settingsMeta.isWhiteNoisePlaying && isCustomSelected ->
-                "Playing: ${settingsMeta.customAudioName}"
-              settingsMeta.isWhiteNoisePlaying ->
-                "Study Noise: Active"
-              settingsMeta.whiteNoiseEnabled && isCustomSelected ->
-                "Audio: ${settingsMeta.customAudioName}"
-              settingsMeta.whiteNoiseEnabled ->
-                "Study Noise: On"
-              else ->
-                "Study Noise: Off"
-            }
+    val paneWidth = if (isLandscapeSplit) (availableWidth * 0.52f) else availableWidth
+    val isNarrowControls = paneWidth < 330.dp
 
-            Text(
-              text = pillLabel,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = if (settingsMeta.isWhiteNoisePlaying) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false)
-            )
+    val dialFocusSize = if (isLandscapeSplit) {
+      minOf(availableHeight * 0.76f, availableWidth * 0.38f, 280.dp).coerceAtLeast(148.dp)
+    } else {
+      minOf(availableWidth * 0.74f, availableHeight * 0.48f, 280.dp).coerceAtLeast(168.dp)
+    }
+    val dialStandbySize = if (isLandscapeSplit) {
+      minOf(availableHeight * 0.70f, availableWidth * 0.36f, 244.dp).coerceAtLeast(140.dp)
+    } else {
+      minOf(availableWidth * 0.66f, availableHeight * 0.40f, 240.dp).coerceAtLeast(152.dp)
+    }
+    val dialHeightDp by animateDpAsState(
+      targetValue = if (isFocusMode) dialFocusSize else dialStandbySize,
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "timer_dial_height"
+    )
+    val dialMorphScaleState = animateFloatAsState(
+      targetValue = if (isFocusMode) 1f else (dialStandbySize.value / dialFocusSize.value),
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "timer_dial_morph_scale"
+    )
+    val dialBottomGap by animateDpAsState(
+      targetValue = when {
+        isCompactHeight -> 14.dp
+        isFocusMode -> 40.dp
+        else -> 20.dp
+      },
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "timer_dial_bottom_gap"
+    )
 
-            IconButton(
-              onClick = { viewModel.toggleWhiteNoise() },
-              modifier = Modifier
-                .size(24.dp)
-                .testTag("timer_white_noise_quick_switch")
-            ) {
-              Icon(
-                imageVector = Icons.Default.Tune,
-                contentDescription = "Configure Focus Noise",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp)
-              )
-            }
-          }
-        }
+    val primaryButtonWidth by animateDpAsState(
+      targetValue = if (isFocusMode) {
+        if (isNarrowControls) 114.dp else 136.dp
+      } else {
+        if (isNarrowControls) 132.dp else 148.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "timer_primary_btn_width"
+    )
+    val actionRowGap by animateDpAsState(
+      targetValue = if (isNarrowControls) 10.dp else if (isFocusMode) 16.dp else 18.dp,
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "timer_action_row_gap"
+    )
+    val quickAddWidth by animateDpAsState(
+      targetValue = if (isFocusMode) {
+        if (isNarrowControls) 72.dp else 88.dp
+      } else {
+        if (isNarrowControls) 54.dp else 58.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "timer_quick_add_width"
+    )
+    val quickAddHeight by animateDpAsState(
+      targetValue = if (isFocusMode) 60.dp else 58.dp,
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "timer_quick_add_height"
+    )
+    val resetHorizontalPad = if (isNarrowControls) 14.dp else 20.dp
 
-        AnimatedVisibility(
-          visible = activeMeta.hasMultipleTimers,
-          enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.94f),
-          exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.94f)
-        ) {
-          ActiveTimersSwitcherRow(
-            viewModel = viewModel,
-            selectedTimerId = activeMeta.timerId
+    val topStandbyChrome: @Composable () -> Unit = {
+      AnimatedVisibility(
+        visible = !isFocusMode,
+        enter = fadeIn(tween(durationMillis = 300, delayMillis = 50, easing = FastOutSlowInEasing)) +
+          expandVertically(
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Bottom
+          ),
+        exit = fadeOut(tween(durationMillis = 190, easing = FastOutSlowInEasing)) +
+          shrinkVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Bottom
           )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = animatedBadgeColor.copy(alpha = 0.12f),
-          border = BorderStroke(1.dp, animatedBadgeColor.copy(alpha = 0.45f))
-        ) {
-          Row(
-            modifier = Modifier
-              .padding(horizontal = 12.dp, vertical = 4.dp)
-              .animateContentSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            Box(
-              modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(animatedBadgeColor)
-            )
-            FluidAnimatedValue(targetState = activeMeta.title.uppercase()) { titleText ->
-              Text(
-                text = titleText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = animatedBadgeColor,
-                letterSpacing = 0.6.sp
-              )
-            }
-          }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-      }
-    }
-
-    // 2. Single Persistent Dial (morphs seamlessly without destroying Canvas shader caches or wave phases)
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier.size(dialHeightDp)
-    ) {
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .requiredSize(280.dp)
-          .graphicsLayer {
-            val s = dialMorphScaleState.value
-            scaleX = s
-            scaleY = s
-          }
-          .fluidPressScale(dialTapInteraction, pressedScale = 0.96f)
       ) {
-        TimerDialContainer(
-          viewModel = viewModel,
-          timerId = activeMeta.timerId,
-          isRunning = isRunning,
-          timerColor = if (isFocusMode && isRunning) timerColor else MaterialTheme.colorScheme.primary,
-          size = 280.dp,
-          showStatusLabel = false
-        )
-        Box(
-          modifier = Modifier
-            .size(260.dp)
-            .clip(CircleShape)
-            .clickable(
-              enabled = !isFocusMode,
-              interactionSource = dialTapInteraction,
-              indication = LocalIndication.current
-            ) { showEditDurationDialog = true }
-        )
-      }
-    }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = noiseContainerColor,
+            border = BorderStroke(1.dp, noiseBorderColor),
+            modifier = Modifier
+              .fluidPressScale(noisePillInteraction)
+              .animateContentSize(
+                animationSpec = spring(
+                  dampingRatio = Spring.DampingRatioMediumBouncy,
+                  stiffness = Spring.StiffnessMediumLow
+                )
+              )
+              .clip(RoundedCornerShape(20.dp))
+              .clickable(
+                interactionSource = noisePillInteraction,
+                indication = LocalIndication.current
+              ) { showWhiteNoiseSheet = true }
+              .testTag("timer_white_noise_card")
+          ) {
+            Row(
+              modifier = Modifier
+                .widthIn(max = 268.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              if (settingsMeta.isWhiteNoisePlaying) {
+                AnimatedAudioWaves(color = MaterialTheme.colorScheme.secondary)
+              } else {
+                Icon(
+                  imageVector = Icons.Default.Headphones,
+                  contentDescription = null,
+                  tint = if (settingsMeta.whiteNoiseEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(16.dp)
+                )
+              }
 
-    Spacer(modifier = Modifier.height(dialBottomGap))
+              val isCustomSelected = settingsMeta.whiteNoiseProfile == NoiseProfile.CUSTOM_AUDIO &&
+                !settingsMeta.customAudioName.isNullOrBlank()
+              val pillLabel = when {
+                settingsMeta.isWhiteNoisePlaying && isCustomSelected ->
+                  "Playing: ${settingsMeta.customAudioName}"
+                settingsMeta.isWhiteNoisePlaying ->
+                  "Study Noise: Active"
+                settingsMeta.whiteNoiseEnabled && isCustomSelected ->
+                  "Audio: ${settingsMeta.customAudioName}"
+                settingsMeta.whiteNoiseEnabled ->
+                  "Study Noise: On"
+                else ->
+                  "Study Noise: Off"
+              }
 
-    // 3. Standby Quick Preset Pills Row
-    AnimatedVisibility(
-      visible = !isFocusMode,
-      enter = fadeIn(tween(durationMillis = 300, delayMillis = 50, easing = FastOutSlowInEasing)) +
-        expandVertically(
-          animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-          expandFrom = Alignment.Top
-        ),
-      exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
-        shrinkVertically(
-          animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-          shrinkTowards = Alignment.Top
-        )
-    ) {
-      Column {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.Center
-        ) {
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            visibleDefaultQuickTimers.forEach { sec ->
-              val label = TimeFormatter.formatDurationSummary(sec.toLong())
-              val isSelected = currentTotalSec == sec
-              val chipInteraction = remember(sec) { MutableInteractionSource() }
-              Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isSelected) {
-                  MaterialTheme.colorScheme.primaryContainer
-                } else {
-                  Color.Transparent
-                },
-                border = BorderStroke(
-                  width = 1.dp,
-                  color = if (isSelected) {
-                    MaterialTheme.colorScheme.primary
-                  } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                  }
-                ),
+              Text(
+                text = pillLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (settingsMeta.isWhiteNoisePlaying) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+              )
+
+              IconButton(
+                onClick = { viewModel.toggleWhiteNoise() },
                 modifier = Modifier
-                  .fluidPressScale(chipInteraction)
-                  .clip(RoundedCornerShape(16.dp))
-                  .combinedClickable(
-                    interactionSource = chipInteraction,
-                    indication = LocalIndication.current,
-                    onClick = {
-                      viewModel.updateCurrentTimerDuration(activeMeta.timerId, sec.toLong())
-                    },
-                    onLongClick = { pendingRemoveQuickTimerSec = sec }
-                  )
-                  .testTag("timer_default_quick_chip_$sec")
+                  .size(24.dp)
+                  .testTag("timer_white_noise_quick_switch")
               ) {
-                Text(
-                  text = label,
-                  fontSize = 13.sp,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                  } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                  },
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                Icon(
+                  imageVector = Icons.Default.Tune,
+                  contentDescription = "Configure Focus Noise",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(14.dp)
                 )
               }
             }
+          }
 
-            val customChipInteraction = remember { MutableInteractionSource() }
-            FilterChip(
-              selected = false,
-              onClick = { showEditDurationDialog = true },
-              interactionSource = customChipInteraction,
-              label = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp)
-                  )
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Text("Custom", fontSize = 13.sp)
-                }
-              },
-              shape = RoundedCornerShape(16.dp),
-              modifier = Modifier.fluidPressScale(customChipInteraction)
+          AnimatedVisibility(
+            visible = activeMeta.hasMultipleTimers,
+            enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.94f),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.94f)
+          ) {
+            ActiveTimersSwitcherRow(
+              viewModel = viewModel,
+              selectedTimerId = activeMeta.timerId
             )
           }
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+          Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 12.dp))
+
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = animatedBadgeColor.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, animatedBadgeColor.copy(alpha = 0.45f))
+          ) {
+            Row(
+              modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .animateContentSize(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(7.dp)
+                  .clip(CircleShape)
+                  .background(animatedBadgeColor)
+              )
+              FluidAnimatedValue(targetState = activeMeta.title.uppercase()) { titleText ->
+                Text(
+                  text = titleText,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = animatedBadgeColor,
+                  letterSpacing = 0.6.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 12.dp))
+        }
       }
     }
 
-    // 4. Unified Morphing Action Controls Row ([RESET] [START/PAUSE/RESUME] [+5m])
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      AnimatedVisibility(
-        visible = isFocusMode && !isRunning,
-        enter = fadeIn(tween(260)) +
-          expandHorizontally(
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            expandFrom = Alignment.End
-          ) +
-          scaleIn(initialScale = 0.85f),
-        exit = fadeOut(tween(180)) +
-          shrinkHorizontally(
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            shrinkTowards = Alignment.End
-          ) +
-          scaleOut(targetScale = 0.85f)
+    val dialBlock: @Composable () -> Unit = {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(dialHeightDp)
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          FilledTonalButton(
-            onClick = { viewModel.resetTimer(activeMeta.timerId) },
-            interactionSource = resetBtnInteraction,
-            shape = RoundedCornerShape(32.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-            modifier = Modifier
-              .height(60.dp)
-              .fluidPressScale(resetBtnInteraction)
-              .testTag("timer_reset_btn")
-          ) {
-            Text(
-              text = "RESET",
-              fontWeight = FontWeight.Bold,
-              fontSize = 15.sp,
-              softWrap = false,
-              maxLines = 1
-            )
-          }
-          Spacer(modifier = Modifier.width(16.dp))
-        }
-      }
-
-      Button(
-        onClick = {
-          if (isFocusMode && isRunning) viewModel.pauseTimer(activeMeta.timerId)
-          else viewModel.startTimer(activeMeta.timerId)
-        },
-        interactionSource = primaryBtnInteraction,
-        colors = ButtonDefaults.buttonColors(
-          containerColor = primaryButtonColor,
-          contentColor = primaryButtonContentColor
-        ),
-        shape = RoundedCornerShape(32.dp),
-        modifier = Modifier
-          .height(60.dp)
-          .width(primaryButtonWidth)
-          .fluidPulseHalo(color = primaryButtonColor, isActive = !isFocusMode || isRunning)
-          .fluidPressScale(primaryBtnInteraction)
-          .testTag("timer_start_pause_btn")
-      ) {
-        val primaryLabel = when {
-          !isFocusMode -> "START"
-          isRunning -> "PAUSE"
-          else -> "RESUME"
-        }
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .requiredSize(dialFocusSize)
+            .graphicsLayer {
+              val s = dialMorphScaleState.value
+              scaleX = s
+              scaleY = s
+            }
+            .fluidPressScale(dialTapInteraction, pressedScale = 0.96f)
         ) {
-          AnimatedVisibility(
-            visible = !isFocusMode,
-            enter = fadeIn(tween(220)) +
-              expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(150)) +
-              shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+          TimerDialContainer(
+            viewModel = viewModel,
+            timerId = activeMeta.timerId,
+            isRunning = isRunning,
+            timerColor = if (isFocusMode && isRunning) timerColor else MaterialTheme.colorScheme.primary,
+            size = dialFocusSize,
+            showStatusLabel = false
+          )
+          Box(
+            modifier = Modifier
+              .size((dialFocusSize - 20.dp).coerceAtLeast(100.dp))
+              .clip(CircleShape)
+              .clickable(
+                enabled = !isFocusMode,
+                interactionSource = dialTapInteraction,
+                indication = LocalIndication.current
+              ) { showEditDurationDialog = true }
+          )
+        }
+      }
+    }
+
+    val quickPresetRow: @Composable () -> Unit = {
+      AnimatedVisibility(
+        visible = !isFocusMode,
+        enter = fadeIn(tween(durationMillis = 300, delayMillis = 50, easing = FastOutSlowInEasing)) +
+          expandVertically(
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top
+          ),
+        exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+          shrinkVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top
+          )
+      ) {
+        Column {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.Center
           ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Start",
-                modifier = Modifier.size(26.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              visibleDefaultQuickTimers.forEach { sec ->
+                val label = TimeFormatter.formatDurationSummary(sec.toLong())
+                val isSelected = currentTotalSec == sec
+                val chipInteraction = remember(sec) { MutableInteractionSource() }
+                Surface(
+                  shape = RoundedCornerShape(16.dp),
+                  color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                  } else {
+                    Color.Transparent
+                  },
+                  border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSelected) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    }
+                  ),
+                  modifier = Modifier
+                    .fluidPressScale(chipInteraction)
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                      interactionSource = chipInteraction,
+                      indication = LocalIndication.current,
+                      onClick = {
+                        viewModel.updateCurrentTimerDuration(activeMeta.timerId, sec.toLong())
+                      },
+                      onLongClick = { pendingRemoveQuickTimerSec = sec }
+                    )
+                    .testTag("timer_default_quick_chip_$sec")
+                ) {
+                  Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) {
+                      MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                  )
+                }
+              }
+
+              val customChipInteraction = remember { MutableInteractionSource() }
+              FilterChip(
+                selected = false,
+                onClick = { showEditDurationDialog = true },
+                interactionSource = customChipInteraction,
+                label = {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                      imageVector = Icons.Default.Edit,
+                      contentDescription = null,
+                      modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Custom", fontSize = 13.sp)
+                  }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fluidPressScale(customChipInteraction)
               )
-              Spacer(modifier = Modifier.width(8.dp))
             }
           }
-          FluidAnimatedValue(targetState = primaryLabel) { labelText ->
-            Text(
-              text = labelText,
-              fontWeight = FontWeight.Bold,
-              fontSize = 16.sp,
-              softWrap = false,
-              maxLines = 1
+
+          Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 22.dp))
+        }
+      }
+    }
+
+    val actionControlsRow: @Composable () -> Unit = {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        AnimatedVisibility(
+          visible = isFocusMode && !isRunning,
+          enter = fadeIn(tween(260)) +
+            expandHorizontally(
+              animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+              expandFrom = Alignment.End
+            ) +
+            scaleIn(initialScale = 0.85f),
+          exit = fadeOut(tween(180)) +
+            shrinkHorizontally(
+              animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+              shrinkTowards = Alignment.End
+            ) +
+            scaleOut(targetScale = 0.85f)
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(
+              onClick = { viewModel.resetTimer(activeMeta.timerId) },
+              interactionSource = resetBtnInteraction,
+              shape = RoundedCornerShape(32.dp),
+              contentPadding = PaddingValues(horizontal = resetHorizontalPad, vertical = 0.dp),
+              modifier = Modifier
+                .height(60.dp)
+                .fluidPressScale(resetBtnInteraction)
+                .testTag("timer_reset_btn")
+            ) {
+              Text(
+                text = "RESET",
+                fontWeight = FontWeight.Bold,
+                fontSize = if (isNarrowControls) 13.sp else 15.sp,
+                softWrap = false,
+                maxLines = 1
+              )
+            }
+            Spacer(modifier = Modifier.width(actionRowGap))
+          }
+        }
+
+        Button(
+          onClick = {
+            if (isFocusMode && isRunning) viewModel.pauseTimer(activeMeta.timerId)
+            else viewModel.startTimer(activeMeta.timerId)
+          },
+          interactionSource = primaryBtnInteraction,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = primaryButtonColor,
+            contentColor = primaryButtonContentColor
+          ),
+          shape = RoundedCornerShape(32.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+          modifier = Modifier
+            .height(60.dp)
+            .width(primaryButtonWidth)
+            .fluidPulseHalo(color = primaryButtonColor, isActive = !isFocusMode || isRunning)
+            .fluidPressScale(primaryBtnInteraction)
+            .testTag("timer_start_pause_btn")
+        ) {
+          val primaryLabel = when {
+            !isFocusMode -> "START"
+            isRunning -> "PAUSE"
+            else -> "RESUME"
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            AnimatedVisibility(
+              visible = !isFocusMode,
+              enter = fadeIn(tween(220)) +
+                expandHorizontally(tween(260, easing = FastOutSlowInEasing)),
+              exit = fadeOut(tween(150)) +
+                shrinkHorizontally(tween(220, easing = FastOutSlowInEasing))
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Default.PlayArrow,
+                  contentDescription = "Start",
+                  modifier = Modifier.size(if (isNarrowControls) 22.dp else 26.dp)
+                )
+                Spacer(modifier = Modifier.width(if (isNarrowControls) 4.dp else 8.dp))
+              }
+            }
+            FluidAnimatedValue(targetState = primaryLabel) { labelText ->
+              Text(
+                text = labelText,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (isNarrowControls) 14.sp else 16.sp,
+                softWrap = false,
+                maxLines = 1
+              )
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.width(actionRowGap))
+
+        Surface(
+          shape = RoundedCornerShape(32.dp),
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+          border = if (quickAddBorderAlpha > 0.01f) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = quickAddBorderAlpha))
+          } else {
+            null
+          },
+          modifier = Modifier
+            .width(quickAddWidth)
+            .height(quickAddHeight)
+            .fluidPressScale(quickAddBtnInteraction, pressedScale = 0.90f)
+            .clip(RoundedCornerShape(32.dp))
+            .combinedClickable(
+              interactionSource = quickAddBtnInteraction,
+              indication = LocalIndication.current,
+              onClick = {
+                if (isFocusMode) {
+                  viewModel.addTimeToTimer(activeMeta.timerId, quickAddSec.toLong())
+                } else {
+                  showEditQuickAddDialog = true
+                }
+              },
+              onLongClick = {
+                if (!isFocusMode) showEditQuickAddDialog = true
+              }
             )
+            .testTag("timer_add_new_btn")
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+          ) {
+            val displayQuickText = if (isFocusMode) quickAddLabel.replace("\n", " ") else quickAddLabel
+            val isMultiLineStandby = !isFocusMode && quickAddLabel.contains("\n")
+            Text(
+              text = displayQuickText,
+              fontFamily = RobotoMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = when {
+                isFocusMode -> 15.sp
+                isMultiLineStandby -> 11.sp
+                else -> 14.sp
+              },
+              lineHeight = if (isMultiLineStandby) 13.sp else 16.sp,
+              textAlign = TextAlign.Center,
+              maxLines = if (isMultiLineStandby) 2 else 1,
+              softWrap = isMultiLineStandby,
+              color = if (isFocusMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+            )
+            AnimatedVisibility(
+              visible = !isFocusMode,
+              enter = fadeIn(tween(220)) +
+                expandVertically(tween(240, easing = FastOutSlowInEasing)),
+              exit = fadeOut(tween(150)) +
+                shrinkVertically(tween(200, easing = FastOutSlowInEasing))
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Icon(
+                  imageVector = Icons.Default.Edit,
+                  contentDescription = "Customize quick-add time",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(11.dp)
+                )
+              }
+            }
           }
         }
       }
+    }
 
-      Spacer(modifier = Modifier.width(actionRowGap))
-
-      Surface(
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        border = if (quickAddBorderAlpha > 0.01f) {
-          BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = quickAddBorderAlpha))
-        } else {
-          null
-        },
+    if (isLandscapeSplit) {
+      Row(
         modifier = Modifier
-          .width(quickAddWidth)
-          .height(quickAddHeight)
-          .fluidPressScale(quickAddBtnInteraction, pressedScale = 0.90f)
-          .clip(RoundedCornerShape(32.dp))
-          .combinedClickable(
-            interactionSource = quickAddBtnInteraction,
-            indication = LocalIndication.current,
-            onClick = {
-              if (isFocusMode) {
-                viewModel.addTimeToTimer(activeMeta.timerId, quickAddSec.toLong())
-              } else {
-                showEditQuickAddDialog = true
-              }
-            },
-            onLongClick = {
-              if (!isFocusMode) showEditQuickAddDialog = true
-            }
-          )
-          .testTag("timer_add_new_btn")
+          .fillMaxSize()
+          .padding(
+            start = startPad + contentOuterPadH,
+            end = endPad + contentOuterPadH,
+            top = topPad,
+            bottom = bottomPad
+          ),
+        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(0.46f)
+            .fillMaxHeight(),
+          contentAlignment = Alignment.Center
+        ) {
+          dialBlock()
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(0.54f)
+            .widthIn(max = 460.dp)
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState()),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center
+        ) {
+          topStandbyChrome()
+          quickPresetRow()
+          actionControlsRow()
+        }
+      }
+    } else {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(
+            start = startPad + contentOuterPadH,
+            end = endPad + contentOuterPadH,
+            top = topPad,
+            bottom = bottomPad
+          ),
+        contentAlignment = Alignment.Center
       ) {
         Column(
           modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 6.dp),
+            .widthIn(max = 580.dp)
+            .verticalScroll(rememberScrollState()),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.Center
         ) {
-          val displayQuickText = if (isFocusMode) quickAddLabel.replace("\n", " ") else quickAddLabel
-          val isMultiLineStandby = !isFocusMode && quickAddLabel.contains("\n")
-          Text(
-            text = displayQuickText,
-            fontFamily = RobotoMonoFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = when {
-              isFocusMode -> 15.sp
-              isMultiLineStandby -> 11.sp
-              else -> 14.sp
-            },
-            lineHeight = if (isMultiLineStandby) 13.sp else 16.sp,
-            textAlign = TextAlign.Center,
-            maxLines = if (isMultiLineStandby) 2 else 1,
-            softWrap = isMultiLineStandby,
-            color = if (isFocusMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-          )
-          AnimatedVisibility(
-            visible = !isFocusMode,
-            enter = fadeIn(tween(220)) +
-              expandVertically(tween(240, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(150)) +
-              shrinkVertically(tween(200, easing = FastOutSlowInEasing))
-          ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Spacer(modifier = Modifier.height(1.dp))
-              Icon(
-                imageVector = Icons.Default.Edit,
-                contentDescription = "Customize quick-add time",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(11.dp)
-              )
-            }
-          }
+          topStandbyChrome()
+          dialBlock()
+          Spacer(modifier = Modifier.height(dialBottomGap))
+          quickPresetRow()
+          actionControlsRow()
         }
       }
     }
@@ -1073,7 +1195,12 @@ fun EditQuickAddDialog(
     onDismissRequest = onDismiss,
     title = { Text("Customize Quick Add", fontWeight = FontWeight.Bold) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
         Text(
           text = "Choose how many minutes and seconds are added each time you tap the quick-add button.",
           style = MaterialTheme.typography.bodySmall,
@@ -1174,7 +1301,9 @@ fun EditDurationDialog(
     title = { Text("Set Study Duration", fontWeight = FontWeight.Bold) },
     text = {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.SpaceEvenly
       ) {
         NumberStepper(

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -282,15 +283,21 @@ fun CustomIntervalPresetEditorDialog(
           )
         }
       ) { innerPadding ->
-        LazyColumn(
-          state = listState,
+        Box(
           modifier = Modifier
             .fillMaxSize()
-            .padding(innerPadding)
-            .padding(horizontal = 16.dp),
-          contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(innerPadding),
+          contentAlignment = Alignment.TopCenter
         ) {
+          LazyColumn(
+            state = listState,
+            modifier = Modifier
+              .fillMaxSize()
+              .widthIn(max = 700.dp)
+              .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
           // 1. Preset Name & Cycle Summary Card
           item {
             Surface(
@@ -474,6 +481,7 @@ fun CustomIntervalPresetEditorDialog(
               )
             }
           }
+        }
         }
       }
     }

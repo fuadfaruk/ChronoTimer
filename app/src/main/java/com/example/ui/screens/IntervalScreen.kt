@@ -36,6 +36,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -155,7 +162,9 @@ fun IntervalScreen(
   viewModel: ChronoViewModel,
   modifier: Modifier = Modifier,
   standbyTopPadding: Dp = 0.dp,
-  standbyBottomPadding: Dp = 0.dp
+  standbyBottomPadding: Dp = 0.dp,
+  standbyStartPadding: Dp = 0.dp,
+  standbyEndPadding: Dp = 0.dp
 ) {
   val metaFlow = remember(viewModel) {
     viewModel.intervalState
@@ -281,16 +290,33 @@ fun IntervalScreen(
     }
   }
 
+  val layoutDirection = LocalLayoutDirection.current
+  val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
+  val cutoutTop = cutoutInsets.calculateTopPadding()
+  val cutoutBottom = cutoutInsets.calculateBottomPadding()
+  val cutoutStart = cutoutInsets.calculateStartPadding(layoutDirection)
+  val cutoutEnd = cutoutInsets.calculateEndPadding(layoutDirection)
+
   // Smoothly animate outer clearance so system bars hiding/showing never triggers a layout snap
   val topPad by animateDpAsState(
-    targetValue = if (isFocusMode) 24.dp else standbyTopPadding + 8.dp,
+    targetValue = if (isFocusMode) maxOf(20.dp, cutoutTop + 8.dp) else standbyTopPadding + 8.dp,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
     label = "interval_top_pad"
   )
   val bottomPad by animateDpAsState(
-    targetValue = if (isFocusMode) 24.dp else standbyBottomPadding + 8.dp,
+    targetValue = if (isFocusMode) maxOf(20.dp, cutoutBottom + 8.dp) else standbyBottomPadding + 8.dp,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
     label = "interval_bottom_pad"
+  )
+  val startPad by animateDpAsState(
+    targetValue = if (isFocusMode) cutoutStart else standbyStartPadding,
+    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+    label = "interval_start_pad"
+  )
+  val endPad by animateDpAsState(
+    targetValue = if (isFocusMode) cutoutEnd else standbyEndPadding,
+    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+    label = "interval_end_pad"
   )
 
   val resetInteraction = remember { MutableInteractionSource() }
@@ -308,26 +334,6 @@ fun IntervalScreen(
     targetValue = contrastingContentColor(targetStartBg, colorScheme),
     animationSpec = tween(350, easing = FastOutSlowInEasing),
     label = "interval_start_content"
-  )
-  val primaryButtonWidth by animateDpAsState(
-    targetValue = if (isFocusMode) 136.dp else 148.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "interval_primary_btn_width"
-  )
-  val actionRowGap by animateDpAsState(
-    targetValue = if (isFocusMode) 16.dp else 18.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "interval_action_row_gap"
-  )
-  val quickAddWidth by animateDpAsState(
-    targetValue = if (isFocusMode) 88.dp else 58.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "interval_quick_add_width"
-  )
-  val quickAddHeight by animateDpAsState(
-    targetValue = if (isFocusMode) 60.dp else 58.dp,
-    animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-    label = "interval_quick_add_height"
   )
   val quickAddBorderAlpha by animateFloatAsState(
     targetValue = if (isFocusMode) 0f else 0.55f,
@@ -451,19 +457,34 @@ fun IntervalScreen(
   }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-    val isCompactHeight = maxHeight < 580.dp
+    val contentOuterPadH = if (maxWidth < 360.dp) 14.dp else 20.dp
+    val availableWidth = (maxWidth - startPad - endPad - contentOuterPadH * 2).coerceAtLeast(220.dp)
+    val availableHeight = (maxHeight - topPad - bottomPad).coerceAtLeast(180.dp)
+    val isLandscapeSplit = availableWidth >= 520.dp && availableWidth > availableHeight && availableHeight < 520.dp
+    val isCompactHeight = availableHeight < 580.dp
     val hasTimeline = timelineSections.isNotEmpty()
-    val dialStandbySize = when {
-      isCompactHeight && hasTimeline -> 176.dp
-      isCompactHeight -> 196.dp
-      hasTimeline -> 218.dp
-      else -> 244.dp
+    val paneWidth = if (isLandscapeSplit) (availableWidth * 0.54f) else availableWidth
+    val isNarrowControls = paneWidth < 330.dp
+
+    val dialStandbySize = if (isLandscapeSplit) {
+      minOf(availableHeight * 0.66f, availableWidth * 0.34f, 236.dp).coerceAtLeast(136.dp)
+    } else {
+      when {
+        isCompactHeight && hasTimeline -> minOf(availableWidth * 0.54f, 176.dp).coerceAtLeast(144.dp)
+        isCompactHeight -> minOf(availableWidth * 0.60f, 196.dp).coerceAtLeast(152.dp)
+        hasTimeline -> minOf(availableWidth * 0.64f, 218.dp).coerceAtLeast(160.dp)
+        else -> minOf(availableWidth * 0.68f, 244.dp).coerceAtLeast(168.dp)
+      }
     }
-    val dialFocusSize = when {
-      isCompactHeight && hasTimeline -> 192.dp
-      isCompactHeight -> 220.dp
-      hasTimeline -> 246.dp
-      else -> 276.dp
+    val dialFocusSize = if (isLandscapeSplit) {
+      minOf(availableHeight * 0.74f, availableWidth * 0.36f, 268.dp).coerceAtLeast(148.dp)
+    } else {
+      when {
+        isCompactHeight && hasTimeline -> minOf(availableWidth * 0.60f, 192.dp).coerceAtLeast(152.dp)
+        isCompactHeight -> minOf(availableWidth * 0.66f, 220.dp).coerceAtLeast(160.dp)
+        hasTimeline -> minOf(availableWidth * 0.70f, 246.dp).coerceAtLeast(168.dp)
+        else -> minOf(availableWidth * 0.74f, 276.dp).coerceAtLeast(176.dp)
+      }
     }
     val dialHeightDp by animateDpAsState(
       targetValue = if (isFocusMode) dialFocusSize else dialStandbySize,
@@ -475,6 +496,36 @@ fun IntervalScreen(
       animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
       label = "interval_dial_morph_scale"
     )
+
+    val primaryButtonWidth by animateDpAsState(
+      targetValue = if (isFocusMode) {
+        if (isNarrowControls) 114.dp else 136.dp
+      } else {
+        if (isNarrowControls) 132.dp else 148.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_primary_btn_width"
+    )
+    val actionRowGap by animateDpAsState(
+      targetValue = if (isNarrowControls) 10.dp else if (isFocusMode) 16.dp else 18.dp,
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_action_row_gap"
+    )
+    val quickAddWidth by animateDpAsState(
+      targetValue = if (isFocusMode) {
+        if (isNarrowControls) 72.dp else 88.dp
+      } else {
+        if (isNarrowControls) 54.dp else 58.dp
+      },
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_quick_add_width"
+    )
+    val quickAddHeight by animateDpAsState(
+      targetValue = if (isFocusMode) 60.dp else 58.dp,
+      animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+      label = "interval_quick_add_height"
+    )
+    val resetHorizontalPad = if (isNarrowControls) 14.dp else 20.dp
 
     val vGapSmall = if (isCompactHeight) 8.dp else 12.dp
     val vGapDial by animateDpAsState(
@@ -496,14 +547,14 @@ fun IntervalScreen(
       label = "interval_controls_gap"
     )
 
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .verticalScroll(rememberScrollState())
-        .padding(start = 20.dp, end = 20.dp, top = topPad, bottom = bottomPad),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = if (isCompactHeight && !isFocusMode) Arrangement.Top else Arrangement.Center
-    ) {
+    val outerPaddingModifier = Modifier.padding(
+      start = startPad + contentOuterPadH,
+      end = endPad + contentOuterPadH,
+      top = topPad,
+      bottom = bottomPad
+    )
+
+    val presetChipsSection: @Composable () -> Unit = {
       // 1. Standby-only Preset Options (removed smoothly when timer starts)
       AnimatedVisibility(
         visible = !isFocusMode,
@@ -693,7 +744,9 @@ fun IntervalScreen(
           Spacer(modifier = Modifier.height(vGapSmall))
         }
       }
+    }
 
+    val phaseHeaderRow: @Composable () -> Unit = {
       // 2. Step & Phase Options Row (kept visible in focus mode)
       Row(
         modifier = Modifier
@@ -781,9 +834,9 @@ fun IntervalScreen(
           }
         }
       }
+    }
 
-      Spacer(modifier = Modifier.height(8.dp))
-
+    val soundStatusPill: @Composable () -> Unit = {
       // 3. Music Animation Pill (kept visible in focus mode)
       if (config.isMultiStep && currentStep != null) {
         val stepSound = currentStep.backgroundSound
@@ -947,9 +1000,9 @@ fun IntervalScreen(
           }
         }
       }
+    }
 
-      Spacer(modifier = Modifier.height(vGapDial))
-
+    val dialSection: @Composable () -> Unit = {
       // 4. Persistent Morphing Time Animation Dial
       Box(
         contentAlignment = Alignment.Center,
@@ -974,10 +1027,12 @@ fun IntervalScreen(
           )
         }
       }
+    }
 
+    val timelineSection: @Composable () -> Unit = {
       // 5. All Available Steps / Intervals Timeline (kept visible in standby, running, and paused so user can skip to any section)
       if (timelineSections.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(vGapDial))
+        Spacer(modifier = Modifier.height(if (isLandscapeSplit) 10.dp else vGapDial))
         LazyRow(
           state = timelineListState,
           modifier = Modifier.fillMaxWidth(),
@@ -1101,9 +1156,9 @@ fun IntervalScreen(
           }
         }
       }
+    }
 
-      Spacer(modifier = Modifier.height(vGapControls))
-
+    val actionControlsRow: @Composable () -> Unit = {
       // 6. Unified Morphing Action Controls Row ([RESET (only when paused)] [START/PAUSE/RESUME] [+5m])
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1130,7 +1185,7 @@ fun IntervalScreen(
               onClick = { viewModel.resetInterval() },
               interactionSource = resetInteraction,
               shape = RoundedCornerShape(32.dp),
-              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+              contentPadding = PaddingValues(horizontal = resetHorizontalPad, vertical = 0.dp),
               modifier = Modifier
                 .height(60.dp)
                 .fluidPressScale(resetInteraction)
@@ -1139,12 +1194,12 @@ fun IntervalScreen(
               Text(
                 text = "RESET",
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
+                fontSize = if (isNarrowControls) 13.sp else 15.sp,
                 softWrap = false,
                 maxLines = 1
               )
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(actionRowGap))
           }
         }
 
@@ -1158,6 +1213,7 @@ fun IntervalScreen(
             contentColor = startBtnContentColor
           ),
           shape = RoundedCornerShape(32.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
           modifier = Modifier
             .height(60.dp)
             .width(primaryButtonWidth)
@@ -1185,16 +1241,16 @@ fun IntervalScreen(
                 Icon(
                   imageVector = Icons.Default.PlayArrow,
                   contentDescription = "Start",
-                  modifier = Modifier.size(26.dp)
+                  modifier = Modifier.size(if (isNarrowControls) 22.dp else 26.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(if (isNarrowControls) 4.dp else 8.dp))
               }
             }
             FluidAnimatedValue(targetState = buttonLabel) { labelText ->
               Text(
                 text = labelText,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontSize = if (isNarrowControls) 14.sp else 16.sp,
                 softWrap = false,
                 maxLines = 1
               )
@@ -1276,6 +1332,69 @@ fun IntervalScreen(
               }
             }
           }
+        }
+      }
+    }
+
+    if (isLandscapeSplit) {
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .then(outerPaddingModifier),
+        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(0.42f)
+            .fillMaxHeight(),
+          contentAlignment = Alignment.Center
+        ) {
+          dialSection()
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(0.58f)
+            .widthIn(max = 500.dp)
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState()),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center
+        ) {
+          presetChipsSection()
+          phaseHeaderRow()
+          Spacer(modifier = Modifier.height(8.dp))
+          soundStatusPill()
+          timelineSection()
+          Spacer(modifier = Modifier.height(vGapControls))
+          actionControlsRow()
+        }
+      }
+    } else {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .then(outerPaddingModifier),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 580.dp)
+            .verticalScroll(rememberScrollState()),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = if (isCompactHeight && !isFocusMode) Arrangement.Top else Arrangement.Center
+        ) {
+          presetChipsSection()
+          phaseHeaderRow()
+          Spacer(modifier = Modifier.height(8.dp))
+          soundStatusPill()
+          Spacer(modifier = Modifier.height(vGapDial))
+          dialSection()
+          timelineSection()
+          Spacer(modifier = Modifier.height(vGapControls))
+          actionControlsRow()
         }
       }
     }

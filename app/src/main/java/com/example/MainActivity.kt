@@ -19,23 +19,37 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.DirectionsRun
@@ -53,6 +67,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -73,6 +90,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -222,27 +240,76 @@ class MainActivity : ComponentActivity() {
         }
 
         val density = LocalDensity.current
-        val statusBarFallback = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-        val navBarFallback = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-        var measuredTopBarPx by remember { mutableIntStateOf(0) }
-        var measuredBottomBarPx by remember { mutableIntStateOf(0) }
+        val layoutDirection = LocalLayoutDirection.current
 
-        val topBarPaddingDp = if (measuredTopBarPx > 0) {
-          with(density) { measuredTopBarPx.toDp() }
-        } else {
-          64.dp + statusBarFallback
-        }
-        val bottomBarPaddingDp = if (measuredBottomBarPx > 0) {
-          with(density) { measuredBottomBarPx.toDp() }
-        } else {
-          80.dp + navBarFallback
-        }
-
-        Box(
+        BoxWithConstraints(
           modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
         ) {
+          val useNavRail = maxWidth >= 600.dp
+          val isCompactHeight = maxHeight < 500.dp
+          val topBarExpandedHeight = if (isCompactHeight) 52.dp else TopAppBarDefaults.TopAppBarExpandedHeight
+
+          val horizontalSideInsets = WindowInsets.navigationBarsIgnoringVisibility
+            .union(WindowInsets.displayCutout)
+          val startSideInsetDp = horizontalSideInsets
+            .only(WindowInsetsSides.Start)
+            .asPaddingValues()
+            .calculateStartPadding(layoutDirection)
+          val endSideInsetDp = horizontalSideInsets
+            .only(WindowInsetsSides.End)
+            .asPaddingValues()
+            .calculateEndPadding(layoutDirection)
+
+          val topBarInsets = if (useNavRail) {
+            WindowInsets.statusBarsIgnoringVisibility
+              .union(WindowInsets.displayCutout)
+              .only(WindowInsetsSides.Top + WindowInsetsSides.End)
+          } else {
+            WindowInsets.statusBarsIgnoringVisibility
+              .union(WindowInsets.displayCutout)
+              .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+          }
+          val bottomBarInsets = WindowInsets.navigationBarsIgnoringVisibility
+            .union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+          val railInsets = WindowInsets.statusBarsIgnoringVisibility
+            .union(WindowInsets.navigationBarsIgnoringVisibility)
+            .union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)
+
+          val statusBarFallback = topBarInsets.asPaddingValues().calculateTopPadding()
+          val navBarFallback = bottomBarInsets.asPaddingValues().calculateBottomPadding()
+
+          var measuredTopBarPx by remember { mutableIntStateOf(0) }
+          var measuredBottomBarPx by remember { mutableIntStateOf(0) }
+          var measuredStartRailPx by remember { mutableIntStateOf(0) }
+
+          val topBarPaddingDp = if (measuredTopBarPx > 0) {
+            with(density) { measuredTopBarPx.toDp() }
+          } else {
+            topBarExpandedHeight + statusBarFallback
+          }
+          val bottomBarPaddingDp = if (!useNavRail) {
+            if (measuredBottomBarPx > 0) {
+              with(density) { measuredBottomBarPx.toDp() }
+            } else {
+              80.dp + navBarFallback
+            }
+          } else {
+            navBarFallback
+          }
+          val startRailPaddingDp = if (useNavRail) {
+            if (measuredStartRailPx > 0) {
+              with(density) { measuredStartRailPx.toDp() }
+            } else {
+              80.dp + startSideInsetDp
+            }
+          } else {
+            startSideInsetDp
+          }
+
           FluidBlobBackground(
             primaryAccent = ambientPrimary,
             secondaryAccent = ambientSecondary,
@@ -261,20 +328,34 @@ class MainActivity : ComponentActivity() {
                       AppTab.TIMER -> TimerScreen(
                         viewModel = viewModel,
                         standbyTopPadding = topBarPaddingDp,
-                        standbyBottomPadding = bottomBarPaddingDp
+                        standbyBottomPadding = bottomBarPaddingDp,
+                        standbyStartPadding = startRailPaddingDp,
+                        standbyEndPadding = endSideInsetDp
                       )
                       AppTab.STOPWATCH -> StopwatchScreen(
                         viewModel = viewModel,
-                        modifier = Modifier.padding(top = topBarPaddingDp, bottom = bottomBarPaddingDp)
+                        modifier = Modifier.padding(
+                          top = topBarPaddingDp,
+                          bottom = bottomBarPaddingDp,
+                          start = startRailPaddingDp,
+                          end = endSideInsetDp
+                        )
                       )
                       AppTab.INTERVAL -> IntervalScreen(
                         viewModel = viewModel,
                         standbyTopPadding = topBarPaddingDp,
-                        standbyBottomPadding = bottomBarPaddingDp
+                        standbyBottomPadding = bottomBarPaddingDp,
+                        standbyStartPadding = startRailPaddingDp,
+                        standbyEndPadding = endSideInsetDp
                       )
                       AppTab.PRESETS -> PresetsScreen(
                         viewModel = viewModel,
-                        modifier = Modifier.padding(top = topBarPaddingDp, bottom = bottomBarPaddingDp)
+                        modifier = Modifier.padding(
+                          top = topBarPaddingDp,
+                          bottom = bottomBarPaddingDp,
+                          start = startRailPaddingDp,
+                          end = endSideInsetDp
+                        )
                       )
                     }
                   }
@@ -290,9 +371,14 @@ class MainActivity : ComponentActivity() {
               slideInVertically(tween(340, easing = FastOutSlowInEasing)) { -it },
             exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
               slideOutVertically(tween(280, easing = FastOutSlowInEasing)) { -it },
-            modifier = Modifier.align(Alignment.TopCenter)
+            modifier = Modifier
+              .align(Alignment.TopCenter)
+              .fillMaxWidth()
+              .padding(start = if (useNavRail) startRailPaddingDp else 0.dp)
           ) {
             TopAppBar(
+              expandedHeight = topBarExpandedHeight,
+              windowInsets = topBarInsets,
               title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   Icon(
@@ -333,14 +419,90 @@ class MainActivity : ComponentActivity() {
                 containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
               ),
               modifier = Modifier
-                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) measuredTopBarPx = it.height }
+                .testTag("main_top_app_bar")
             )
           }
 
-          // Bottom navigation bar slides cleanly off the bottom edge
+          // Adaptive Navigation: NavigationRail on wide/landscape screens, NavigationBar on portrait phones
           AnimatedVisibility(
-            visible = !isTimerFullScreen,
+            visible = !isTimerFullScreen && useNavRail,
+            enter = fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+              slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it },
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+              slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it },
+            modifier = Modifier.align(Alignment.CenterStart)
+          ) {
+            NavigationRail(
+              containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+              windowInsets = railInsets,
+              modifier = Modifier
+                .fillMaxHeight()
+                .onSizeChanged { if (it.width > 0) measuredStartRailPx = it.width }
+                .testTag("main_nav_rail")
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxHeight()
+                  .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                FluidNavRailItem(
+                  selected = currentTab == AppTab.TIMER,
+                  onClick = { viewModel.setTab(AppTab.TIMER) },
+                  icon = {
+                    Icon(
+                      imageVector = if (rootState.anyTimerRunning || currentTab == AppTab.TIMER) Icons.Filled.HourglassBottom else Icons.Outlined.HourglassEmpty,
+                      contentDescription = "Timer"
+                    )
+                  },
+                  label = "Timer",
+                  modifier = Modifier.testTag("nav_tab_timer")
+                )
+                FluidNavRailItem(
+                  selected = currentTab == AppTab.STOPWATCH,
+                  onClick = { viewModel.setTab(AppTab.STOPWATCH) },
+                  icon = {
+                    Icon(
+                      imageVector = if (currentTab == AppTab.STOPWATCH) Icons.Filled.Timer else Icons.Outlined.Timer,
+                      contentDescription = "Stopwatch"
+                    )
+                  },
+                  label = "Stopwatch",
+                  modifier = Modifier.testTag("nav_tab_stopwatch")
+                )
+                FluidNavRailItem(
+                  selected = currentTab == AppTab.INTERVAL,
+                  onClick = { viewModel.setTab(AppTab.INTERVAL) },
+                  icon = {
+                    Icon(
+                      imageVector = if (currentTab == AppTab.INTERVAL) Icons.Filled.DirectionsRun else Icons.Outlined.DirectionsRun,
+                      contentDescription = "Interval"
+                    )
+                  },
+                  label = "Interval",
+                  modifier = Modifier.testTag("nav_tab_interval")
+                )
+                FluidNavRailItem(
+                  selected = currentTab == AppTab.PRESETS,
+                  onClick = { viewModel.setTab(AppTab.PRESETS) },
+                  icon = {
+                    Icon(
+                      imageVector = if (currentTab == AppTab.PRESETS) Icons.Filled.Bookmarks else Icons.Outlined.Bookmarks,
+                      contentDescription = "Presets"
+                    )
+                  },
+                  label = "Presets",
+                  modifier = Modifier.testTag("nav_tab_presets")
+                )
+              }
+            }
+          }
+
+          AnimatedVisibility(
+            visible = !isTimerFullScreen && !useNavRail,
             enter = fadeIn(tween(300, easing = FastOutSlowInEasing)) +
               slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it },
             exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
@@ -350,9 +512,11 @@ class MainActivity : ComponentActivity() {
             NavigationBar(
               containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
               tonalElevation = 8.dp,
+              windowInsets = bottomBarInsets,
               modifier = Modifier
-                .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) measuredBottomBarPx = it.height }
+                .testTag("main_bottom_nav_bar")
             ) {
               FluidNavBarItem(
                 selected = currentTab == AppTab.TIMER,
@@ -489,6 +653,47 @@ private fun androidx.compose.foundation.layout.RowScope.FluidNavBarItem(
     },
     label = { Text(label) },
     colors = NavigationBarItemDefaults.colors(
+      indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+      selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+      selectedTextColor = MaterialTheme.colorScheme.primary
+    ),
+    modifier = modifier
+  )
+}
+
+@Composable
+private fun FluidNavRailItem(
+  selected: Boolean,
+  onClick: () -> Unit,
+  icon: @Composable () -> Unit,
+  label: String,
+  modifier: Modifier = Modifier
+) {
+  val iconScaleState = animateFloatAsState(
+    targetValue = if (selected) 1.15f else 1f,
+    animationSpec = spring(
+      dampingRatio = Spring.DampingRatioMediumBouncy,
+      stiffness = Spring.StiffnessMedium
+    ),
+    label = "nav_rail_icon_scale"
+  )
+
+  NavigationRailItem(
+    selected = selected,
+    onClick = onClick,
+    icon = {
+      Box(
+        modifier = Modifier.graphicsLayer {
+          val s = iconScaleState.value
+          scaleX = s
+          scaleY = s
+        }
+      ) {
+        icon()
+      }
+    },
+    label = { Text(label) },
+    colors = NavigationRailItemDefaults.colors(
       indicatorColor = MaterialTheme.colorScheme.primaryContainer,
       selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
       selectedTextColor = MaterialTheme.colorScheme.primary

@@ -395,9 +395,10 @@ fun StopwatchAnalogDigitalDial(
       }
 
       // Centered Digital Readout
+      val scaleFactor = (size / 250.dp).coerceIn(0.62f, 1.15f)
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(top = 30.dp)
+        modifier = Modifier.padding(top = (30f * scaleFactor).dp)
       ) {
         Row(
           verticalAlignment = Alignment.Bottom,
@@ -407,14 +408,18 @@ fun StopwatchAnalogDigitalDial(
             text = mainTime,
             fontFamily = RobotoMonoFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 31.sp,
+            fontSize = (31f * scaleFactor).sp,
+            maxLines = 1,
+            softWrap = false,
             color = MaterialTheme.colorScheme.onBackground
           )
           Text(
             text = decimal,
             fontFamily = RobotoMonoFontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 19.sp,
+            fontSize = (19f * scaleFactor).sp,
+            maxLines = 1,
+            softWrap = false,
             color = primaryColor,
             modifier = Modifier.padding(bottom = 2.dp)
           )
@@ -791,6 +796,7 @@ fun CircularProgressTimerArc(
         }
       }
 
+      val dialTextScale = (size / 250.dp).coerceIn(0.65f, 1.15f)
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -799,7 +805,9 @@ fun CircularProgressTimerArc(
           text = displayTime,
           fontFamily = RobotoMonoFontFamily,
           fontWeight = FontWeight.Bold,
-          fontSize = if (displayTime.length > 5) 33.sp else 42.sp,
+          fontSize = ((if (displayTime.length > 5) 33f else 42f) * dialTextScale).sp,
+          maxLines = 1,
+          softWrap = false,
           color = MaterialTheme.colorScheme.onBackground
         )
         if (isRunning && showStatusLabel && statusLabel.isNotBlank()) {
