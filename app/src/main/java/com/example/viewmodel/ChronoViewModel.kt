@@ -18,6 +18,10 @@ import com.example.model.LapItem
 import com.example.model.StopwatchStats
 import com.example.model.TimerItem
 import com.example.model.TimerPreset
+import com.example.notification.ActiveNotificationKind
+import com.example.notification.TimerNotificationController
+import com.example.notification.TimerNotificationDelegate
+import com.example.notification.TimerNotificationSnapshot
 import com.example.ui.theme.AppThemeMode
 import com.example.util.CustomAudioPlayer
 import com.example.util.NoiseProfile
@@ -138,6 +142,7 @@ data class RootShellUiState(
   val currentTab: AppTab = AppTab.TIMER,
   val isAnyActive: Boolean = false,
   val anyTimerRunning: Boolean = false,
+  val isIntervalRunning: Boolean = false,
   val isTimerFullScreen: Boolean = false,
   val keepScreenOn: Boolean = true,
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -148,7 +153,7 @@ data class RootShellUiState(
   val intervalStepColorHex: Long? = null
 )
 
-class ChronoViewModel(application: Application) : AndroidViewModel(application) {
+class ChronoViewModel(application: Application) : AndroidViewModel(application), TimerNotificationDelegate {
 
   private val repository = PresetRepository(application)
   val soundHapticHelper = SoundHapticHelper(application)
@@ -309,6 +314,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
   val settings: StateFlow<SettingsState> = _settings.asStateFlow()
 
   init {
+    TimerNotificationController.attachDelegate(this)
     restoreSessionState()
     viewModelScope.launch(Dispatchers.IO) {
       val loadedPresets = repository.loadCustomPresets()
@@ -348,6 +354,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
       currentTab = tab,
       isAnyActive = isAnyActive,
       anyTimerRunning = anyTimerRunning,
+      isIntervalRunning = interval.isRunning,
       isTimerFullScreen = isTimerFullScreen,
       keepScreenOn = currentSettings.keepScreenOn,
       themeMode = currentSettings.themeMode,
@@ -550,6 +557,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
         if (alarmTriggered) {
           syncWhiteNoise()
           persistSessionState()
+          notifyMinimizedTimerChanged(ActiveNotificationKind.TIMER, ringingId)
         }
         if (!anyStillRunning) {
           break
@@ -1077,6 +1085,7 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     _intervalState.value = next
     syncWhiteNoise()
     persistSessionState()
+    notifyMinimizedTimerChanged(ActiveNotificationKind.INTERVAL, next.config.id)
   }
 
   fun skipToNextIntervalStep() {
@@ -2112,7 +2121,155 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application) 
     )
   }
 
+  // -------------------------------------------------------------
+  // MINIMIZED TIMER NOTIFICATION BRIDGE
+  // -------------------------------------------------------------
+  fun buildRunningNotificationSnapshot(): TimerNotificationSnapshot? {
+    val timers = _timerState.value.timers
+    val selectedId = _timerState.value.selectedTimerId
+    val runningTimer = timers.find { it.id == selectedId && it.isRunning }
+      ?: timers.firstOrNull { it.isRunning }
+
+    if (runningTimer != null) {
+      return TimerNotificationSnapshot(
+        kind = ActiveNotificationKind.TIMER,
+        targetId = runningTimer.id,
+        title = runningTimer.title.ifBlank { "Timer" },
+        initialDurationMillis = runningTimer.initialDurationMillis,
+        remainingMillis = runningTimer.remainingMillis,
+        isRunning = true,
+        isFinished = false,
+        quickAddSeconds = _settings.value.quickAddSeconds
+      )
+    }
+
+    val interval = _intervalState.value
+    if (interval.isRunning && interval.phase != IntervalPhase.READY && interval.phase != IntervalPhase.FINISHED) {
+      return buildIntervalNotificationSnapshot(interval)
+    }
+
+    return null
+  }
+
+  private fun buildIntervalNotificationSnapshot(interval: IntervalUiState): TimerNotificationSnapshot {
+    val phaseLabel = if (interval.config.isMultiStep) {
+      interval.currentStep?.name ?: "Interval"
+    } else {
+      when (interval.phase) {
+        IntervalPhase.PREPARE -> "Get Ready"
+        IntervalPhase.WORK -> "Focus"
+        IntervalPhase.REST -> "Break"
+        IntervalPhase.FINISHED -> "Finished"
+        IntervalPhase.READY -> interval.config.name
+      }
+    }
+    return TimerNotificationSnapshot(
+      kind = ActiveNotificationKind.INTERVAL,
+      targetId = interval.config.id,
+      title = phaseLabel,
+      initialDurationMillis = interval.phaseTotalMillis.coerceAtLeast(interval.phaseRemainingMillis),
+      remainingMillis = interval.phaseRemainingMillis,
+      isRunning = interval.isRunning,
+      isFinished = interval.phase == IntervalPhase.FINISHED,
+      quickAddSeconds = _settings.value.quickAddSeconds
+    )
+  }
+
+  private fun buildSnapshotForTarget(
+    kind: ActiveNotificationKind,
+    targetId: String?
+  ): TimerNotificationSnapshot? {
+    if (targetId == null) return null
+    return when (kind) {
+      ActiveNotificationKind.TIMER -> {
+        val timer = _timerState.value.timers.find { it.id == targetId } ?: return null
+        TimerNotificationSnapshot(
+          kind = ActiveNotificationKind.TIMER,
+          targetId = timer.id,
+          title = timer.title.ifBlank { "Timer" },
+          initialDurationMillis = timer.initialDurationMillis,
+          remainingMillis = timer.remainingMillis,
+          isRunning = timer.isRunning,
+          isFinished = timer.isFinished,
+          quickAddSeconds = _settings.value.quickAddSeconds
+        )
+      }
+      ActiveNotificationKind.INTERVAL -> {
+        buildIntervalNotificationSnapshot(_intervalState.value)
+      }
+    }
+  }
+
+  private fun notifyMinimizedTimerChanged(kind: ActiveNotificationKind, targetId: String?) {
+    val showing = TimerNotificationController.currentSnapshot ?: return
+    if (showing.kind != kind) return
+    if (kind == ActiveNotificationKind.TIMER && targetId != null && showing.targetId != targetId) return
+    val updated = buildSnapshotForTarget(kind, showing.targetId) ?: return
+    TimerNotificationController.updateIfShowing(getApplication(), updated)
+  }
+
+  override fun onNotificationAddTime(
+    kind: ActiveNotificationKind,
+    targetId: String,
+    additionalSeconds: Long
+  ): TimerNotificationSnapshot? {
+    when (kind) {
+      ActiveNotificationKind.TIMER -> {
+        if (_timerState.value.ringingTimerId == targetId) {
+          dismissAlarm()
+        }
+        addTimeToTimer(targetId, additionalSeconds)
+      }
+      ActiveNotificationKind.INTERVAL -> {
+        if (_intervalState.value.isCompletionRinging) {
+          dismissIntervalAlarm()
+        }
+        if (_intervalState.value.phase == IntervalPhase.FINISHED) {
+          val addMillis = additionalSeconds.coerceAtLeast(1L) * 1000L
+          val newSec = ((addMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
+          _intervalState.update {
+            it.copy(
+              phase = IntervalPhase.WORK,
+              phaseRemainingMillis = addMillis,
+              phaseRemainingSeconds = newSec,
+              phaseTotalMillis = maxOf(it.phaseTotalMillis, addMillis),
+              progressInPhase = 1f,
+              isRunning = false,
+              isCompletionRinging = false
+            )
+          }
+          persistSessionState()
+        } else {
+          addTimeToInterval(additionalSeconds)
+        }
+      }
+    }
+    return buildSnapshotForTarget(kind, targetId)
+  }
+
+  override fun onNotificationPause(
+    kind: ActiveNotificationKind,
+    targetId: String
+  ): TimerNotificationSnapshot? {
+    when (kind) {
+      ActiveNotificationKind.TIMER -> pauseTimer(targetId)
+      ActiveNotificationKind.INTERVAL -> pauseInterval()
+    }
+    return buildSnapshotForTarget(kind, targetId)
+  }
+
+  override fun onNotificationReset(
+    kind: ActiveNotificationKind,
+    targetId: String
+  ) {
+    when (kind) {
+      ActiveNotificationKind.TIMER -> resetTimer(targetId)
+      ActiveNotificationKind.INTERVAL -> resetInterval()
+    }
+  }
+
   override fun onCleared() {
+    TimerNotificationController.detachDelegate(this)
     persistSessionState(commitSync = true)
     super.onCleared()
     stopwatchJob?.cancel()

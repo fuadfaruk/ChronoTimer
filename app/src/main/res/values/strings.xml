@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">ChronoTimer</string>
+    <string name="notif_channel_timer_name">Active Timer</string>
+    <string name="notif_channel_timer_desc">Shows the live countdown and quick controls while ChronoTimer is minimized</string>
+    <string name="notif_status_running">Running</string>
+    <string name="notif_status_paused">Paused</string>
+    <string name="notif_status_finished">Time\'s up!</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_reset">Reset</string>
+    <string name="notif_add_time_cd">Add time to timer</string>
 </resources>

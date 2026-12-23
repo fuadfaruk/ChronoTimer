@@ -1,11 +1,16 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -102,6 +107,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.IntervalPhase
+import com.example.notification.TimerNotificationController
 import com.example.ui.components.FluidBlobBackground
 import com.example.ui.components.SettingsDialog
 import com.example.ui.screens.IntervalScreen
@@ -118,6 +124,25 @@ class MainActivity : ComponentActivity() {
 
   private val viewModel: ChronoViewModel by viewModels()
 
+  private fun handleNotificationIntent(intent: Intent?) {
+    when (intent?.getStringExtra(TimerNotificationController.EXTRA_OPEN_TAB)) {
+      "INTERVAL" -> viewModel.setTab(AppTab.INTERVAL)
+      "TIMER" -> viewModel.setTab(AppTab.TIMER)
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleNotificationIntent(intent)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    TimerNotificationController.isAppInForeground = true
+    TimerNotificationController.dismissNotification(this)
+  }
+
   override fun onPause() {
     super.onPause()
     viewModel.persistSessionState(commitSync = true)
@@ -127,11 +152,20 @@ class MainActivity : ComponentActivity() {
     super.onStop()
     viewModel.stopWhiteNoisePreview()
     viewModel.persistSessionState(commitSync = true)
+    if (!isChangingConfigurations) {
+      TimerNotificationController.isAppInForeground = false
+      val runningSnapshot = viewModel.buildRunningNotificationSnapshot()
+      if (runningSnapshot != null) {
+        TimerNotificationController.showMinimizedNotification(this, runningSnapshot)
+      }
+    }
   }
 
   @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    TimerNotificationController.createNotificationChannel(this)
+    handleNotificationIntent(intent)
     enableEdgeToEdge()
 
     setContent {
@@ -139,6 +173,22 @@ class MainActivity : ComponentActivity() {
       val isAnyActive = rootState.isAnyActive
       val currentTab = rootState.currentTab
       val isTimerFullScreen = rootState.isTimerFullScreen
+
+      var hasRequestedNotifPermission by remember { mutableStateOf(false) }
+      val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+      ) { }
+      val anyCountdownRunning = rootState.anyTimerRunning || rootState.isIntervalRunning
+      LaunchedEffect(anyCountdownRunning) {
+        if (anyCountdownRunning &&
+          !hasRequestedNotifPermission &&
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          !TimerNotificationController.hasNotificationPermission(this@MainActivity)
+        ) {
+          hasRequestedNotifPermission = true
+          notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+      }
 
       DisposableEffect(rootState.keepScreenOn, isAnyActive) {
         if (rootState.keepScreenOn || isAnyActive) {

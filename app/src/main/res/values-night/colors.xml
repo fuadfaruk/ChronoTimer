@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notif_time_text">#FFE2E2E9</color>
+    <color name="notif_sub_text">#FFC4C6D0</color>
+    <color name="notif_add_bg">#FF184683</color>
+    <color name="notif_add_fg">#FFD6E3FF</color>
+    <color name="notif_pause_bg">#FF93000A</color>
+    <color name="notif_pause_fg">#FFFFDAD6</color>
+    <color name="notif_reset_bg">#FF44474E</color>
+    <color name="notif_reset_fg">#FFE2E2E9</color>
+</resources>

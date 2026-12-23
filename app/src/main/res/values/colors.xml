@@ -7,4 +7,12 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="notif_time_text">#FF191C20</color>
+    <color name="notif_sub_text">#FF44474E</color>
+    <color name="notif_add_bg">#FFD6E3FF</color>
+    <color name="notif_add_fg">#FF001B3E</color>
+    <color name="notif_pause_bg">#FFFFDAD6</color>
+    <color name="notif_pause_fg">#FF410002</color>
+    <color name="notif_reset_bg">#FFE0E2EC</color>
+    <color name="notif_reset_fg">#FF191C20</color>
 </resources>
