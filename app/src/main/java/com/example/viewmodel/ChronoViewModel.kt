@@ -1452,6 +1452,33 @@ class ChronoViewModel(application: Application) : AndroidViewModel(application),
     soundHapticHelper.playClickSound(_settings.value.soundEnabled)
   }
 
+  fun updateCustomPreset(
+    presetId: String,
+    title: String,
+    durationSeconds: Long,
+    category: String,
+    colorHex: Long
+  ) {
+    customPresetsModified = true
+    val updated = _customPresets.value.map { existing ->
+      if (existing.id == presetId) {
+        existing.copy(
+          title = title.ifBlank { "Custom Timer" },
+          durationSeconds = durationSeconds.coerceAtLeast(5L),
+          category = category.ifBlank { "Custom" },
+          colorHex = colorHex
+        )
+      } else {
+        existing
+      }
+    }
+    _customPresets.value = updated
+    viewModelScope.launch(Dispatchers.IO) {
+      repository.saveCustomPresets(updated)
+    }
+    soundHapticHelper.playClickSound(_settings.value.soundEnabled)
+  }
+
   fun deleteCustomPreset(presetId: String) {
     customPresetsModified = true
     val updated = _customPresets.value.filter { it.id != presetId }

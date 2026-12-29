@@ -8,4 +8,12 @@
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_reset">Reset</string>
     <string name="notif_add_time_cd">Add time to timer</string>
+    <string name="presets_edit_mode_cd">Edit presets</string>
+    <string name="presets_done_editing">Done</string>
+    <string name="presets_editing_banner">Editing presets</string>
+    <string name="presets_remove_defaults">Remove defaults</string>
+    <string name="presets_remove_preset_cd">Remove preset</string>
+    <string name="presets_edit_preset_cd">Edit preset</string>
+    <string name="presets_edit_study_preset_title">Edit Study Preset</string>
+    <string name="presets_new_study_preset_title">New Study Preset</string>
 </resources>

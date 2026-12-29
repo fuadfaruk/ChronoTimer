@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -9,7 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsRun
@@ -52,6 +59,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -64,6 +72,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -77,11 +86,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.model.IntervalConfig
 import com.example.model.TimeFormatter
 import com.example.model.TimerPreset
@@ -197,10 +208,16 @@ fun PresetsScreen(
     }
   }
 
+  var isEditMode by remember { mutableStateOf(false) }
   var showAddPresetDialog by remember { mutableStateOf(false) }
+  var editingTimerPreset by remember { mutableStateOf<TimerPreset?>(null) }
   var showIntervalEditor by remember { mutableStateOf(false) }
   var editingIntervalPreset by remember { mutableStateOf<IntervalConfig?>(null) }
   var showRemoveAllDefaultsDialog by remember { mutableStateOf(false) }
+
+  BackHandler(enabled = isEditMode) {
+    isEditMode = false
+  }
 
   val colorScheme = MaterialTheme.colorScheme
   val fabInteraction = remember { MutableInteractionSource() }
@@ -211,7 +228,10 @@ fun PresetsScreen(
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     floatingActionButton = {
       FloatingActionButton(
-        onClick = { showAddPresetDialog = true },
+        onClick = {
+          editingTimerPreset = null
+          showAddPresetDialog = true
+        },
         interactionSource = fabInteraction,
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -300,7 +320,8 @@ fun PresetsScreen(
         modifier = Modifier
           .fillMaxWidth()
           .padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         LazyRow(
           modifier = Modifier.weight(1f),
@@ -324,16 +345,106 @@ fun PresetsScreen(
           }
         }
 
-        if (defaultsVisibility.hasAnyDefaults) {
-          IconButton(
-            onClick = { showRemoveAllDefaultsDialog = true },
-            modifier = Modifier.testTag("presets_remove_defaults_btn")
+        if (itemsToShow.isNotEmpty() || defaultsVisibility.hasAnyDefaults || isEditMode) {
+          if (isEditMode) {
+            FilledTonalButton(
+              onClick = { isEditMode = false },
+              shape = RoundedCornerShape(16.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 36.dp)
+                .testTag("presets_edit_done_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                text = stringResource(R.string.presets_done_editing),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+          } else {
+            IconButton(
+              onClick = { isEditMode = true },
+              modifier = Modifier.testTag("presets_edit_mode_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = stringResource(R.string.presets_edit_mode_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = isEditMode,
+        enter = fadeIn(tween(200)) + expandVertically(),
+        exit = fadeOut(tween(160)) + shrinkVertically()
+      ) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Icon(
-              imageVector = Icons.Default.DeleteSweep,
-              contentDescription = "Remove default presets",
-              tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+              )
+              Text(
+                text = stringResource(R.string.presets_editing_banner),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+              )
+            }
+
+            if (defaultsVisibility.hasAnyDefaults) {
+              TextButton(
+                onClick = { showRemoveAllDefaultsDialog = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("presets_remove_defaults_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.DeleteSweep,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.presets_remove_defaults),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.error
+                )
+              }
+            }
           }
         }
       }
@@ -396,12 +507,30 @@ fun PresetsScreen(
                   shape = RoundedCornerShape(14.dp),
                   color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                   border = BorderStroke(1.dp, borderColor),
-                  modifier = itemModifier.fillMaxWidth()
+                  modifier = itemModifier
+                    .fillMaxWidth()
+                    .then(
+                      if (isEditMode && item.isCustom) {
+                        Modifier
+                          .clip(RoundedCornerShape(14.dp))
+                          .clickable {
+                            editingTimerPreset = preset
+                            showAddPresetDialog = true
+                          }
+                      } else {
+                        Modifier
+                      }
+                    )
                 ) {
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 14.dp, vertical = 10.dp),
+                      .padding(
+                        start = 14.dp,
+                        end = if (isEditMode) 4.dp else 14.dp,
+                        top = 8.dp,
+                        bottom = 8.dp
+                      ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                   ) {
@@ -450,51 +579,77 @@ fun PresetsScreen(
                       }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                      IconButton(
-                        onClick = {
+                    AnimatedContent(
+                      targetState = isEditMode,
+                      transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)))
+                          .togetherWith(fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)))
+                      },
+                      label = "timer_preset_trailing_${item.key}"
+                    ) { editing ->
+                      if (editing) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                           if (item.isCustom) {
-                            viewModel.deleteCustomPreset(preset.id)
-                          } else {
-                            viewModel.removeDefaultTimerPreset(preset.id)
+                            IconButton(
+                              onClick = {
+                                editingTimerPreset = preset
+                                showAddPresetDialog = true
+                              },
+                              modifier = Modifier.testTag("edit_timer_preset_${preset.id}")
+                            ) {
+                              Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = stringResource(R.string.presets_edit_preset_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                              )
+                            }
                           }
-                        },
-                        modifier = Modifier
-                          .size(36.dp)
-                          .testTag("delete_timer_preset_${preset.id}")
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.Delete,
-                          contentDescription = "Remove Preset",
-                          tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                          modifier = Modifier.size(17.dp)
-                        )
-                      }
-
-                      Button(
-                        onClick = { viewModel.applyPresetToTimer(preset, startImmediately = true) },
-                        interactionSource = startInteraction,
-                        colors = ButtonDefaults.buttonColors(
-                          containerColor = accentColor,
-                          contentColor = contrastingContentColor(accentColor, colorScheme)
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier
-                          .height(34.dp)
-                          .fluidPressScale(startInteraction, pressedScale = 0.91f)
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.PlayArrow,
-                          contentDescription = "Start",
-                          modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                          text = "START",
-                          fontWeight = FontWeight.Bold,
-                          fontSize = 11.sp
-                        )
+                          IconButton(
+                            onClick = {
+                              if (item.isCustom) {
+                                viewModel.deleteCustomPreset(preset.id)
+                              } else {
+                                viewModel.removeDefaultTimerPreset(preset.id)
+                              }
+                            },
+                            modifier = Modifier.testTag("delete_timer_preset_${preset.id}")
+                          ) {
+                            Icon(
+                              imageVector = Icons.Default.Delete,
+                              contentDescription = stringResource(R.string.presets_remove_preset_cd),
+                              tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                              modifier = Modifier.size(18.dp)
+                            )
+                          }
+                        }
+                      } else {
+                        Button(
+                          onClick = { viewModel.applyPresetToTimer(preset, startImmediately = true) },
+                          interactionSource = startInteraction,
+                          colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = contrastingContentColor(accentColor, colorScheme)
+                          ),
+                          shape = RoundedCornerShape(16.dp),
+                          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                          modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
+                            .fluidPressScale(startInteraction, pressedScale = 0.91f)
+                        ) {
+                          Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Start",
+                            modifier = Modifier.size(14.dp)
+                          )
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text(
+                            text = "START",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                          )
+                        }
                       }
                     }
                   }
@@ -527,12 +682,30 @@ fun PresetsScreen(
                   shape = RoundedCornerShape(14.dp),
                   color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                   border = BorderStroke(1.dp, borderColor),
-                  modifier = itemModifier.fillMaxWidth()
+                  modifier = itemModifier
+                    .fillMaxWidth()
+                    .then(
+                      if (isEditMode && item.isCustom) {
+                        Modifier
+                          .clip(RoundedCornerShape(14.dp))
+                          .clickable {
+                            editingIntervalPreset = config
+                            showIntervalEditor = true
+                          }
+                      } else {
+                        Modifier
+                      }
+                    )
                 ) {
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 14.dp, vertical = 10.dp),
+                      .padding(
+                        start = 14.dp,
+                        end = if (isEditMode) 4.dp else 14.dp,
+                        top = 8.dp,
+                        bottom = 8.dp
+                      ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                   ) {
@@ -594,67 +767,77 @@ fun PresetsScreen(
                       }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                      if (item.isCustom) {
-                        IconButton(
-                          onClick = {
-                            editingIntervalPreset = config
-                            showIntervalEditor = true
-                          },
-                          modifier = Modifier.size(34.dp)
+                    AnimatedContent(
+                      targetState = isEditMode,
+                      transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)))
+                          .togetherWith(fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)))
+                      },
+                      label = "interval_preset_trailing_${item.key}"
+                    ) { editing ->
+                      if (editing) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                          if (item.isCustom) {
+                            IconButton(
+                              onClick = {
+                                editingIntervalPreset = config
+                                showIntervalEditor = true
+                              },
+                              modifier = Modifier.testTag("edit_interval_preset_${config.id}")
+                            ) {
+                              Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = stringResource(R.string.presets_edit_preset_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                              )
+                            }
+                          }
+                          IconButton(
+                            onClick = {
+                              if (item.isCustom) {
+                                viewModel.deleteCustomIntervalPreset(config.id)
+                              } else {
+                                viewModel.removeDefaultIntervalPreset(config.id)
+                              }
+                            },
+                            modifier = Modifier.testTag("delete_interval_preset_${config.id}")
+                          ) {
+                            Icon(
+                              imageVector = Icons.Default.Delete,
+                              contentDescription = stringResource(R.string.presets_remove_preset_cd),
+                              tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                              modifier = Modifier.size(18.dp)
+                            )
+                          }
+                        }
+                      } else {
+                        Button(
+                          onClick = { viewModel.applyIntervalPreset(config, startImmediately = true) },
+                          interactionSource = startInteraction,
+                          colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = contrastingContentColor(accentColor, colorScheme)
+                          ),
+                          shape = RoundedCornerShape(16.dp),
+                          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                          modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
+                            .fluidPressScale(startInteraction, pressedScale = 0.91f)
                         ) {
                           Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit Interval Preset",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Start",
+                            modifier = Modifier.size(14.dp)
+                          )
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text(
+                            text = "START",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
                           )
                         }
-                      }
-                      IconButton(
-                        onClick = {
-                          if (item.isCustom) {
-                            viewModel.deleteCustomIntervalPreset(config.id)
-                          } else {
-                            viewModel.removeDefaultIntervalPreset(config.id)
-                          }
-                        },
-                        modifier = Modifier
-                          .size(34.dp)
-                          .testTag("delete_interval_preset_${config.id}")
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.Delete,
-                          contentDescription = "Remove Interval Preset",
-                          tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                          modifier = Modifier.size(16.dp)
-                        )
-                      }
-
-                      Button(
-                        onClick = { viewModel.applyIntervalPreset(config, startImmediately = true) },
-                        interactionSource = startInteraction,
-                        colors = ButtonDefaults.buttonColors(
-                          containerColor = accentColor,
-                          contentColor = contrastingContentColor(accentColor, colorScheme)
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier
-                          .height(34.dp)
-                          .fluidPressScale(startInteraction, pressedScale = 0.91f)
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.PlayArrow,
-                          contentDescription = "Start",
-                          modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                          text = "START",
-                          fontWeight = FontWeight.Bold,
-                          fontSize = 11.sp
-                        )
                       }
                     }
                   }
@@ -668,17 +851,44 @@ fun PresetsScreen(
     }
 
     if (showAddPresetDialog) {
+      val targetTimerPreset = editingTimerPreset
       AddCustomPresetDialog(
         defaultCategory = if (selectedCategory in listOf("Study", "Break", "Custom")) selectedCategory else "Custom",
-        onDismiss = { showAddPresetDialog = false },
-        onSave = { title, durationSeconds, category, colorHex ->
-          viewModel.addCustomPreset(title, durationSeconds, category, colorHex)
+        editingPreset = targetTimerPreset,
+        onDismiss = {
           showAddPresetDialog = false
+          editingTimerPreset = null
         },
-        onCreateIntervalPreset = {
+        onSave = { title, durationSeconds, category, colorHex ->
+          if (targetTimerPreset != null) {
+            viewModel.updateCustomPreset(
+              presetId = targetTimerPreset.id,
+              title = title,
+              durationSeconds = durationSeconds,
+              category = category,
+              colorHex = colorHex
+            )
+          } else {
+            viewModel.addCustomPreset(title, durationSeconds, category, colorHex)
+          }
           showAddPresetDialog = false
-          editingIntervalPreset = null
-          showIntervalEditor = true
+          editingTimerPreset = null
+        },
+        onDelete = targetTimerPreset?.let { preset ->
+          {
+            viewModel.deleteCustomPreset(preset.id)
+            showAddPresetDialog = false
+            editingTimerPreset = null
+          }
+        },
+        onCreateIntervalPreset = if (targetTimerPreset == null) {
+          {
+            showAddPresetDialog = false
+            editingIntervalPreset = null
+            showIntervalEditor = true
+          }
+        } else {
+          null
         }
       )
     }
@@ -781,19 +991,60 @@ private fun RunningBannerCountdownText(
 @Composable
 fun AddCustomPresetDialog(
   defaultCategory: String = "Custom",
+  editingPreset: TimerPreset? = null,
   onDismiss: () -> Unit,
   onSave: (title: String, durationSeconds: Long, category: String, colorHex: Long) -> Unit,
+  onDelete: (() -> Unit)? = null,
   onCreateIntervalPreset: (() -> Unit)? = null
 ) {
-  var title by remember { mutableStateOf("") }
-  var category by remember { mutableStateOf(defaultCategory) }
-  var selectedColor by remember { mutableLongStateOf(presetColorPalette.first()) }
-  var minutes by remember { mutableIntStateOf(25) }
-  var hours by remember { mutableIntStateOf(0) }
+  val initialHours = remember(editingPreset) {
+    editingPreset?.let { (it.durationSeconds / 3600L).toInt().coerceIn(0, 12) } ?: 0
+  }
+  val initialMinutes = remember(editingPreset) {
+    editingPreset?.let {
+      val mins = ((it.durationSeconds % 3600L) / 60L).toInt().coerceIn(0, 59)
+      if (initialHours == 0 && mins == 0) 1 else mins
+    } ?: 25
+  }
+  var title by remember(editingPreset) { mutableStateOf(editingPreset?.title ?: "") }
+  var category by remember(editingPreset, defaultCategory) {
+    mutableStateOf(editingPreset?.category ?: defaultCategory)
+  }
+  var selectedColor by remember(editingPreset) {
+    mutableLongStateOf(editingPreset?.colorHex ?: presetColorPalette.first())
+  }
+  var hours by remember(editingPreset) { mutableIntStateOf(initialHours) }
+  var minutes by remember(editingPreset) { mutableIntStateOf(initialMinutes) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("New Study Preset", fontWeight = FontWeight.Bold) },
+    title = {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = stringResource(
+            if (editingPreset != null) R.string.presets_edit_study_preset_title
+            else R.string.presets_new_study_preset_title
+          ),
+          fontWeight = FontWeight.Bold
+        )
+        if (editingPreset != null && onDelete != null) {
+          IconButton(
+            onClick = onDelete,
+            modifier = Modifier.testTag("timer_preset_editor_delete_btn")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Delete,
+              contentDescription = stringResource(R.string.presets_remove_preset_cd),
+              tint = MaterialTheme.colorScheme.error
+            )
+          }
+        }
+      }
+    },
     text = {
       Column(
         modifier = Modifier
@@ -868,7 +1119,12 @@ fun AddCustomPresetDialog(
           NumberStepper(
             value = hours,
             label = "Hours",
-            onValueChange = { hours = it },
+            onValueChange = { nextHours ->
+              hours = nextHours
+              if (nextHours == 0 && minutes < 1) {
+                minutes = 1
+              }
+            },
             min = 0,
             max = 12,
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
@@ -877,7 +1133,7 @@ fun AddCustomPresetDialog(
             value = minutes,
             label = "Mins",
             onValueChange = { minutes = it },
-            min = 1,
+            min = if (hours > 0) 0 else 1,
             max = 59,
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
           )
